@@ -45,3 +45,12 @@ button.nav.pwa-nav, button.mobile-page-link.pwa-nav { width: 100%; border: 0; ba
 .nav-progress { position: fixed; z-index: 300; top: 0; left: 0; height: 3px; width: 0; opacity: 0; pointer-events: none; background: var(--brand, #f7b500); box-shadow: 0 0 8px var(--brand, #f7b500); }
 .nav-progress.on { opacity: 1; width: 88%; transition: width 9s cubic-bezier(.08, .8, .2, 1); }
 @media (prefers-reduced-motion: reduce) { .nav-progress.on { transition: none; width: 60%; } }
+
+/* chat: a message that is still on its way (clock) or could not be sent. Once it arrives it is replaced by the normal bubble with its ticks. */
+.msg.outgoing { opacity: .92 }
+.ticks.pending svg { opacity: .7 }
+.ticks.failed svg { stroke: #e5484d; opacity: 1 }
+.ticks.failed svg circle { fill: none }
+.msg.failed { outline: 1px solid rgba(229, 72, 77, .55) }
+.msg-fail { display: flex; align-items: center; gap: .7rem; margin-top: .3rem; font-size: .78rem; color: #e5484d; font-weight: 700 }
+.msg-fail button { background: none; border: 0; padding: .2rem 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer }
