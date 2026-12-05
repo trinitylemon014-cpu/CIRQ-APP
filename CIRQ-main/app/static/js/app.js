@@ -1231,7 +1231,7 @@
     const bottom = () => (box.scrollTop = box.scrollHeight); bottom();
     let last = chat.dataset.last || "";
     let updSince = chat.dataset.now || "";            // server clock: edits and deletes after this moment are fetched by the poll
-    const keepLast = () => { const m = $$(".msg", box).pop(); if (m) last = m.dataset.ts; };
+    const keepLast = () => { const m = $$(".msg:not(.outgoing)", box).pop(); if (m) last = m.dataset.ts; };
     const formInput = form && $("#chat-file-input", form);
     const previews = $("#chat-file-previews"), status = $("#chat-upload-status");
     const progress = $("#chat-upload-progress"), statusLabel = $("#chat-upload-label");
@@ -1298,6 +1298,112 @@
       selected.forEach((item) => URL.revokeObjectURL(item.url));
       selected.length = 0; renderPreviews();
     }
+    /* ---------- sending text, WhatsApp style ----------
+       The message shows in the chat the moment Send is pressed (with a clock) and the box empties, so there is nothing left to press twice.
+       It then leaves in the background. Every message has its own id, so if a slow connection makes it be sent again the server
+       recognises it and never saves it twice. Until it arrives: clock. Then the usual ticks: one = sent, two = delivered, blue = seen. */
+    const outbox = [];                                     // messages still on their way, oldest first (they always leave in order)
+    const outboxKey = "cirq-outbox:" + (form ? form.action : "");
+    let outboxRunning = false, outboxTimer = 0;
+    const RETRY_MS = [2000, 4000, 8000, 15000, 30000];     // wait before trying again; after the last one the message waits for a tap on Retry
+    const CLOCK = '<svg viewBox="0 0 22 14" aria-hidden="true"><circle cx="11" cy="7" r="4.8"/><path d="M11 4.6V7l1.7 1.1"/></svg>';
+    const saveOutbox = () => {                             // survives closing the page or a reload (only the text and its id are kept)
+      try {
+        if (outbox.length) localStorage.setItem(outboxKey, JSON.stringify(outbox.map((i) => ({ id: i.id, body: i.body, replyTo: i.replyTo, quote: i.quote }))));
+        else localStorage.removeItem(outboxKey);
+      } catch (_) { /* storage blocked: the outbox still works until the page closes */ }
+    };
+    function outgoingBubble(item) {
+      const el = document.createElement("div"); el.className = "msg mine outgoing"; el.dataset.mine = "1"; el.dataset.outId = item.id;
+      if (item.quote) {
+        const q = document.createElement("div"); q.className = "msg-quote";
+        const who = document.createElement("b"); who.textContent = item.quote.who; const text = document.createElement("span"); text.textContent = item.quote.text;
+        q.append(who, text); el.append(q);
+      }
+      const text = document.createElement("span"); text.className = "msg-text"; text.textContent = item.body;
+      const meta = document.createElement("span"); meta.className = "meta";
+      const time = document.createElement("span"); time.className = "meta-time"; time.textContent = "now";
+      const ticks = document.createElement("span"); ticks.className = "ticks pending"; ticks.setAttribute("role", "img"); ticks.setAttribute("aria-label", "Sending"); ticks.title = "Sending"; ticks.innerHTML = CLOCK;
+      meta.append(time, ticks); el.append(text, meta);
+      return el;
+    }
+    function showOutgoingState(item, failed) {
+      const el = item.el; if (!el) return;
+      el.classList.toggle("failed", failed);
+      const ticks = $(".ticks", el); if (ticks) { ticks.className = "ticks " + (failed ? "failed" : "pending"); const label = failed ? "Not sent" : "Sending"; ticks.title = label; ticks.setAttribute("aria-label", label); }
+      let bar = $(".msg-fail", el);
+      if (!failed) { if (bar) bar.remove(); return; }
+      if (bar) return;
+      bar = document.createElement("span"); bar.className = "msg-fail";
+      const label = document.createElement("span"); label.textContent = "Not sent.";
+      const retry = document.createElement("button"); retry.type = "button"; retry.dataset.outRetry = item.id; retry.textContent = "Retry";
+      const drop = document.createElement("button"); drop.type = "button"; drop.dataset.outDiscard = item.id; drop.textContent = "Delete";
+      bar.append(label, retry, drop); el.append(bar);
+    }
+    function queueText(rawBody, restored) {
+      const item = restored || { id: newMessageId(), body: rawBody.trim(), replyTo: "", quote: null, tries: 0 };
+      if (!item.body) return;
+      if (!restored) {
+        if (ctx.mode === "reply" && ctx.id) {
+          item.replyTo = ctx.id;
+          item.quote = { who: ($("[data-ctx-title]", ctxBar).textContent || "").replace(/^Replying to /, ""), text: $("[data-ctx-text]", ctxBar).textContent || "" };
+        }
+        form.elements.namedItem("body").value = ""; clearReply(); form.elements.namedItem("body").focus();
+      }
+      item.tries = item.tries || 0; item.el = outgoingBubble(item);
+      box.append(item.el); if (!restored) bottom();
+      outbox.push(item); saveOutbox(); pumpOutbox();
+    }
+    function confirmed(item, result) {                      // the server has it: swap the clock bubble for the real one (with its ticks)
+      const tpl = document.createElement("template"); tpl.innerHTML = String(result.html).trim();
+      if (item.el && item.el.isConnected) item.el.replaceWith(...tpl.content.children);
+      // `last` is deliberately not moved here: the poll only returns other people's messages, so my own never need skipping
+    }
+    function rejected(item, message) {                      // the server said no for good (blocked, not allowed...): give the text back
+      if (item.el) item.el.remove();
+      const input = form.elements.namedItem("body");
+      if (!input.value) input.value = item.body;
+      toast(message, "error");
+    }
+    async function deliver(item) {                          // "ok" | "rejected" | "retry"
+      const data = new FormData(); data.set("body", item.body); data.set("message_id", item.id); if (item.replyTo) data.set("reply_to_id", item.replyTo);
+      const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 30000);   // a request stuck on a bad connection is dropped and tried again
+      try {
+        const res = await fetch(form.action, { method: "POST", headers: { "X-CSRFToken": csrf(), "X-Requested-With": "fetch" }, body: data, credentials: "same-origin", signal: stop.signal });
+        let out = {}; try { out = await res.json(); } catch (_) { /* not JSON */ }
+        if (res.ok && out.html) { confirmed(item, out); return "ok"; }
+        if (res.status >= 400 && res.status < 500 && res.status !== 429 && out.error) { rejected(item, out.error); return "rejected"; }
+        return "retry";
+      } catch (_) { return "retry"; } finally { clearTimeout(timer); }
+    }
+    async function pumpOutbox() {
+      if (outboxRunning) return; outboxRunning = true; clearTimeout(outboxTimer);
+      try {
+        while (outbox.length) {
+          const item = outbox[0];
+          if (item.failed) break;                           // waiting for Retry or Delete; later messages stay behind it so the order is kept
+          showOutgoingState(item, false);
+          const result = await deliver(item);
+          if (result !== "retry") { outbox.shift(); saveOutbox(); continue; }
+          if (item.tries >= RETRY_MS.length) { item.failed = true; showOutgoingState(item, true); break; }
+          outboxTimer = setTimeout(pumpOutbox, RETRY_MS[item.tries++]); break;
+        }
+      } finally { outboxRunning = false; }
+    }
+    box.addEventListener("click", (event) => {
+      const retry = event.target.closest("[data-out-retry]"), drop = event.target.closest("[data-out-discard]");
+      if (!retry && !drop) return;
+      const item = outbox.find((i) => i.id === (retry || drop).dataset[retry ? "outRetry" : "outDiscard"]); if (!item) return;
+      if (retry) { item.failed = false; item.tries = 0; showOutgoingState(item, false); pumpOutbox(); }
+      else { outbox.splice(outbox.indexOf(item), 1); item.el.remove(); saveOutbox(); pumpOutbox(); }
+    });
+    window.addEventListener("online", () => { outbox.forEach((i) => { if (!i.failed) i.tries = 0; }); pumpOutbox(); });   // connection is back: send now, don't wait
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && outbox.length) pumpOutbox(); });
+    window.addEventListener("beforeunload", (event) => { if (outbox.some((i) => !i.failed)) { event.preventDefault(); event.returnValue = ""; } });
+    setTimeout(() => {                                      // messages left over from a closed page go out now (the server ignores any that already arrived)
+      try { (JSON.parse(localStorage.getItem(outboxKey) || "[]")).forEach((i) => { if (i && i.id && i.body && !outbox.some((o) => o.id === i.id)) queueText("", { id: i.id, body: i.body, replyTo: i.replyTo || "", quote: i.quote || null, tries: 0 }); }); } catch (_) { /* nothing saved */ }
+    }, 0);
+
     function sendMessage() {
       if (!form || uploadRequest || retryLocked) return;
       if (ctx.mode === "edit") { submitEdit(); return; }
@@ -1305,15 +1411,7 @@
       if (!body.trim() && !selected.length) return;
       const payload = new FormData(form);
       const hasAttachments = selected.length > 0;
-      if (!hasAttachments) {
-        const button = $(".send", form); button.disabled = true;
-        api(form.action, { body: payload }).then((result) => {
-          const empty = $("p.muted", box); empty && empty.remove();
-          box.insertAdjacentHTML("beforeend", result.html); last = result.ts; bottom();
-          form.elements.namedItem("body").value = ""; clearReply(); form.elements.namedItem("body").focus();
-        }).catch((error) => { toast(error.message, "error"); if (/no longer available/.test(error.message)) clearReply(); }).finally(() => { button.disabled = false; });
-        return;
-      }
+      if (!hasAttachments) { queueText(body); return; }
       messageRequestId ||= newMessageId();
       payload.set("message_id", messageRequestId);
       selected.forEach((item) => payload.append("attachments", item.file, item.file.name));
@@ -1455,7 +1553,7 @@
     setInterval(async () => {   // polling fallback (no websockets needed)
       if (document.hidden) return;
       try {
-        const open = $$(".ticks:not(.read)", box).map((t) => t.dataset.tickId).slice(-60);      // my messages not yet seen
+        const open = $$(".msg:not(.outgoing) .ticks:not(.read)", box).map((t) => t.dataset.tickId).slice(-60);      // my messages not yet seen
         const r = await api(`${chat.dataset.poll}?after=${encodeURIComponent(last)}${updSince ? `&upd=${encodeURIComponent(updSince)}` : ""}${open.length ? `&ids=${open.join(",")}` : ""}`, { method: "GET" });
         if (r.html) { box.insertAdjacentHTML("beforeend", r.html); last = r.ts; bottom(); watchChatMedia(box); }
         (r.updates || []).forEach(applyUpdate);                                  // someone edited or deleted a message
@@ -1651,7 +1749,7 @@
     };
     box.addEventListener("pointerdown", (event) => {
       if (event.pointerType !== "touch" || event.target.closest(interactive)) return;
-      const el = event.target.closest(".msg"); if (!el) return;
+      const el = event.target.closest(".msg"); if (!el || el.classList.contains("outgoing")) return;
       swipe = { el, x: event.clientX, y: event.clientY, dx: 0, active: false, id: event.pointerId };
       pressTimer = setTimeout(() => {
         if (!swipe || swipe.active) return;
