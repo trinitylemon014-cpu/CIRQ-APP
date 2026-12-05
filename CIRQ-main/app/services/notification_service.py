@@ -1,3 +1,4 @@
+from app.services import push_service
 from app.services import supabase_service as sb
 from app.utils import iso
 
@@ -40,8 +41,10 @@ def notify(user_id, kind, actor_id=None, ref_type=None, ref_id=None, body=None, 
                                           actor_id=actor_id) if not n.get("read_at")] if ref_id else []
         if existing:
             return existing[0]
-    return sb.insert("notifications", {"user_id": user_id, "actor_id": actor_id, "kind": kind, "ref_type": ref_type,
-                                       "ref_id": str(ref_id) if ref_id else None, "body": body or COPY.get(kind, "")})
+    row = sb.insert("notifications", {"user_id": user_id, "actor_id": actor_id, "kind": kind, "ref_type": ref_type,
+                                      "ref_id": str(ref_id) if ref_id else None, "body": body or COPY.get(kind, "")})
+    push_service.queue_notification(row)       # device pop-up (background; does nothing until push keys are set)
+    return row
 
 
 def unread_count(user_id):
