@@ -19,7 +19,10 @@
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon-192.png') }}" sizes="192x192">
   <link rel="apple-touch-icon" href="{{ url_for('pwa.apple_touch_icon') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+  {# Fonts must not block the page from drawing (on a slow phone connection that alone can add seconds). media="print" makes the browser fetch
+     the stylesheet without waiting for it; app.js switches it on (data-fonts), and <noscript> covers browsers with scripts off. #}
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet" media="print" data-fonts>
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet"></noscript>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css' if theme == 'dark' else 'css/style-light.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pwa.css') }}">
 </head>
