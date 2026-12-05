@@ -14,6 +14,60 @@ from app.navigation import admin_navigation, main_navigation
 from app.utils import time_ago, fmt_event_dt, short_count, utcnow, iso, tier_for
 
 
+def _unread_messages(uid):
+    from app.blueprints.messages import routes as message_routes      # looked up at call time so it can be swapped in tests
+    return message_routes.unread_total(uid)
+
+
+def _is_page_request():
+    """True when a browser is opening a page (which draws the nav badges). Background fetch() calls, live search swaps,
+    "load more" fragments and JSON APIs don't draw them, so they never pay for the badge lookups."""
+    return (request.method == "GET" and "text/html" in request.headers.get("Accept", "")
+            and not request.args.get("partial") and not request.args.get("more")
+            and not request.path.startswith(("/api/", "/live/api/")))
+
+
+def _enable_compression(app):
+    """gzip/brotli for HTML, CSS, JS and JSON. A 100 KB stylesheet becomes ~20 KB, which is most of the wait on a phone connection."""
+    try:
+        from flask_compress import Compress
+    except ImportError:
+        app.logger.warning("Flask-Compress is not installed, so pages are sent uncompressed. Run: pip install Flask-Compress")
+        return
+    app.config.setdefault("COMPRESS_MIN_SIZE", 500)
+    try:
+        # Static files are sent as streams, and newer Flask-Compress leaves gzip off for streams unless asked. Ask.
+        from flask_compress.flask_compress import SUPPORTED_ALGORITHMS
+        app.config.setdefault("COMPRESS_ALGORITHM_STREAMING", list(SUPPORTED_ALGORITHMS))
+    except ImportError:
+        pass                                           # an older version compresses static files without this
+    Compress(app)
+
+
+def _version_static_files(app):
+    """Add ?v=<file modified time> to every url_for('static', ...) link so the browser can cache files for a year and still
+    pick up a changed file at once (a new time is a new address). Stat results are remembered outside debug/testing."""
+    seen = {}
+
+    def stamp(filename):
+        if filename in seen:
+            return seen[filename]
+        try:
+            value = int(os.stat(os.path.join(app.static_folder, filename)).st_mtime)
+        except (OSError, TypeError, ValueError):
+            return None
+        if not (app.debug or app.testing):
+            seen[filename] = value
+        return value
+
+    @app.url_defaults
+    def add_version(endpoint, values):
+        if endpoint == "static" and "v" not in values and values.get("filename"):
+            v = stamp(values["filename"])
+            if v:
+                values["v"] = v
+
+
 def create_app(config_object=None, clients=None):
     """Application factory. `clients` = (service_client, anon_factory) lets tests inject a fake database."""
     app = Flask(__name__)
@@ -41,6 +95,8 @@ def create_app(config_object=None, clients=None):
     cs.configure(app)
     csrf.init_app(app)
     limiter.init_app(app)
+    _enable_compression(app)
+    _version_static_files(app)
 
     from app.blueprints.auth.routes import bp as auth_bp
     from app.blueprints.feed.routes import bp as feed_bp
@@ -74,6 +130,10 @@ def create_app(config_object=None, clients=None):
         uid = session.get("uid")
         if not uid or "cirq_db" not in app.extensions:
             return
+        if _is_page_request():
+            # The two nav badges only need the user's id, so they are fetched now, at the same time as the profile and
+            # the page's own data, instead of one after another once the page is already being drawn.
+            g._prefetch = {"notifs": sb.background(lambda: unread_count(uid)), "msgs": sb.background(lambda: _unread_messages(uid))}
         p = sb.get("profiles", id=uid)
         if not p or p.get("session_epoch", 0) != session.get("epoch") or p["account_status"] == "suspended":
             session.clear()
@@ -96,24 +156,38 @@ def create_app(config_object=None, clients=None):
             f"media-src 'self' blob: https://res.cloudinary.com {storage_origin}; frame-src 'self' {storage_origin}; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             f"font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self' {lk_origins}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
-        if g.get("user"):
+        if request.endpoint == "static" and resp.status_code in (200, 304):
+            # Static links carry ?v=<file time> (see _version_static_files), so a changed file always has a new address:
+            # a versioned file can be kept for a year and never re-checked. A plain link is only kept for an hour.
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable" if request.args.get("v") else "public, max-age=3600"
+        elif g.get("user"):
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
     @app.context_processor
     def inject():
+        def _badge(name, compute):
+            # One lookup per badge per page: the template asks several times (nav, menu, top bar) but the answer is kept.
+            key = "_badge_" + name
+            if key not in g.__dict__:
+                value, early = None, (g.get("_prefetch") or {}).get(name)
+                if early is not None:
+                    try:
+                        value = early.result()
+                    except Exception:
+                        value = None                  # the early lookup failed: fall back to asking again below
+                g.__dict__[key] = value if value is not None else compute()
+            return g.__dict__[key]
+
         def unread_notifs():
             if not g.get("user"):
                 return 0
-            if "_unread" not in g.__dict__:
-                g._unread = unread_count(g.user["id"])
-            return g._unread
+            return _badge("notifs", lambda: unread_count(g.user["id"]))
 
         def unread_msgs():
             if not g.get("user"):
                 return 0
-            from app.blueprints.messages.routes import unread_total
-            return unread_total(g.user["id"])
+            return _badge("msgs", lambda: _unread_messages(g.user["id"]))
         def nav_items():
             if not g.get("user"):
                 return []
