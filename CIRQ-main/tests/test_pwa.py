@@ -98,7 +98,7 @@ def test_service_worker_headers_let_it_control_the_whole_site_and_update_quickly
 def test_service_worker_precaches_only_files_that_exist(client):
     text = sw_text(client)
     urls = json.loads(SW_CALLS.search(text).group(1))
-    assert "/offline" in urls and any(u.endswith("css/style.css") for u in urls) and any(u.endswith("js/pwa.js") for u in urls)
+    assert "/offline" in urls and any(u.split("?")[0].endswith("css/style.css") for u in urls) and any(u.split("?")[0].endswith("js/pwa.js") for u in urls)
     for u in urls:
         assert client.get(u).status_code == 200, u                                                     # one 404 would break the whole install
 
