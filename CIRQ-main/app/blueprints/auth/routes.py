@@ -220,6 +220,9 @@ def login():
 
 @bp.post("/logout")
 def logout():
+    if g.get("user"):       # the page sends this device's push address, so its pop-ups stop for this account
+        from app.services import push_service
+        push_service.remove_subscription(g.user["id"], request.form.get("push_endpoint"))
     session.clear()
     flash("You've been logged out.", "info")
     return redirect(url_for("auth.landing"))
