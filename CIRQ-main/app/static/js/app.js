@@ -5,6 +5,30 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const csrf = () => ($('meta[name="csrf-token"]') || {}).content || "";
 
+  /* ---------- web fonts load in the background: they used to block the whole page from drawing ---------- */
+  $$("link[data-fonts]").forEach((l) => { l.media = "all"; });
+
+  /* ---------- instant feedback while the next page loads (a slim bar across the top) ---------- */
+  (() => {
+    let bar, hideTimer;
+    const show = () => {
+      if (!bar) { bar = document.createElement("div"); bar.className = "nav-progress"; bar.setAttribute("aria-hidden", "true"); document.body.append(bar); }
+      clearTimeout(hideTimer);
+      bar.classList.remove("on"); void bar.offsetWidth; bar.classList.add("on");
+      hideTimer = setTimeout(hide, 20000);                 // never leave it stuck (a download, or a cancelled navigation)
+    };
+    const hide = () => { clearTimeout(hideTimer); if (bar) bar.classList.remove("on"); };
+    document.addEventListener("click", (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target.closest && e.target.closest("a[href]");
+      if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download") || a.origin !== location.origin) return;
+      if (a.pathname === location.pathname && a.search === location.search) return;      // same page or #anchor
+      setTimeout(() => { if (!e.defaultPrevented) show(); }, 0);                         // other handlers may have taken the click
+    });
+    document.addEventListener("submit", (e) => { setTimeout(() => { if (!e.defaultPrevented) show(); }, 0); });
+    window.addEventListener("pageshow", hide);              // coming back with the Back button restores the page: clear the bar
+  })();
+
   /* ---------- active status ---------- */
   function setPresence(el, isActive) {
     el.classList.toggle("is-active", isActive);
@@ -1693,7 +1717,7 @@
   const flip = $("#flip");
   if (flip) {
     const deck = $("#flip-deck"), msg = $("#flip-msg"), sub = $("#flip-sub"), res = $("#flip-result"), startBtn = $("#flip-start"), stage = $("#stage");
-    const mark = flip.dataset.mark; let busy = false, current = null;
+    const mark = flip.dataset.mark; let busy = false;
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
     const short = (n) => (n >= 10000 ? Math.round(n / 1000) + "K" : n >= 1000 ? (n / 1000).toFixed(1) + "K" : String(n));
     const hearts = (left) => $$("#flip-hearts i").forEach((h, k) => h.classList.toggle("off", k >= left));
@@ -1712,6 +1736,9 @@
       np.append(el("span", "tierbar", p.developer ? "The Developer" : p.tier));
       inner.append(pt, np, el("i", "shine")); if (extra) card.classList.add(extra);
     }
+    function waitingFace(card) {          // what the back shows while the server answers: nothing about the student, so nothing can leak
+      const inner = $(".back .in", card); inner.textContent = ""; inner.append(el("span", "wait", "\u2022\u2022\u2022"));
+    }
     function build(n) {
       deck.textContent = "";
       for (let i = 0; i < n; i++) {
@@ -1720,8 +1747,16 @@
         const bk = el("span", "face back"); bk.append(el("span", "in")); const fl = el("span", "flipper"); fl.append(f, bk); b.append(fl); deck.append(b);
       }
     }
-    function paint(s) {
-      current = s;
+    function finish(s, dev) {             // the round is over: show the developer, the message and the play-again button
+      if (s.status === "lost") { const c = deck.children[s.answer_index]; fillBack(c, dev); c.classList.add("flipped", "reveal"); }
+      $$(".pcard", deck).forEach((c) => { c.disabled = true; });
+      msg.textContent = s.status === "won" ? "You found the developer! \uD83C\uDF89" : "Out of guesses";
+      sub.textContent = s.status === "won" ? `That was ${dev.name}.` : `${dev.name} was hiding behind card ${s.answer_index + 1}.`;
+      startBtn.hidden = Boolean(s.reward && s.reward.claimable); startBtn.textContent = "Play again";
+      const old = $("#mystery"); if (old) { const big = el("button", "pcard mystery flipped dev"); big.type = "button"; big.disabled = true; big.id = "mystery";
+        const fr = el("span", "face front"); fr.append(el("span", "in")); const bk = el("span", "face back"); bk.append(el("span", "in")); const fl = el("span", "flipper"); fl.append(fr, bk); big.append(fl); fillBack(big, dev); old.replaceWith(big); }
+    }
+    function paint(s) {                   // draw a whole round from the server's state (page load, new round, or after a hiccup)
       if (deck.children.length !== s.cards) build(s.cards);
       hearts(s.guesses_left);
       $$(".pcard", deck).forEach((c) => { c.classList.remove("flipped", "win", "reveal", "miss"); c.disabled = s.status !== "active"; });
@@ -1730,13 +1765,7 @@
         msg.textContent = "Choose the developer card"; sub.textContent = `${s.guesses_left} guess${s.guesses_left === 1 ? "" : "es"} left. Flip a card to see who's behind it.`;
         startBtn.hidden = true; res.hidden = true; return;
       }
-      const dev = s.developer;
-      if (s.status === "lost") { const c = deck.children[s.answer_index]; fillBack(c, dev); c.classList.add("flipped", "reveal"); }
-      msg.textContent = s.status === "won" ? "You found the developer! 🎉" : "Out of guesses";
-      sub.textContent = s.status === "won" ? `That was ${dev.name}.` : `${dev.name} was hiding behind card ${s.answer_index + 1}.`;
-      startBtn.hidden = Boolean(s.reward && s.reward.claimable); startBtn.textContent = "Play again";
-      const old = $("#mystery"); if (old) { const big = el("button", "pcard mystery flipped dev"); big.type = "button"; big.disabled = true; big.id = "mystery";
-        const fr = el("span", "face front"); fr.append(el("span", "in")); const bk = el("span", "face back"); bk.append(el("span", "in")); const fl = el("span", "flipper"); fl.append(fr, bk); big.append(fl); fillBack(big, dev); old.replaceWith(big); }
+      finish(s, s.developer);
     }
     function showWin(s) {
       res.hidden = false; res.className = "reward-pop"; res.textContent = "";
@@ -1760,18 +1789,25 @@
     }
     async function begin() {
       startBtn.classList.add("loading");
-      try { const old = $("#mystery"); paint(await api(flip.dataset.start)); } catch (err) { toast(err.message, "error"); sub.textContent = err.message; }
+      try { paint(await api(flip.dataset.start)); } catch (err) { toast(err.message, "error"); sub.textContent = err.message; }
       startBtn.classList.remove("loading");
+    }
+    function resync() {                   // after a failed guess, ask the server what the table really looks like
+      api(flip.dataset.state, { method: "GET" }).then((s) => { if (s.active) paint(s); }).catch(() => {});
     }
     startBtn.addEventListener("click", begin);
     deck.addEventListener("click", async (e) => {
-      const c = e.target.closest(".pcard"); if (!c || c.disabled || busy) return; busy = true; c.classList.add("selected");
+      const c = e.target.closest(".pcard"); if (!c || c.disabled || busy) return; busy = true; c.disabled = true;
+      // The card starts turning the instant it is tapped (about half a second). Who is behind it arrives from the server while it
+      // turns and is filled in, so a slow connection never makes the card look frozen. The answer itself is never sent early.
+      waitingFace(c); c.classList.add("flipped");
       try {
-        const s = await api(flip.dataset.guess, { json: { card: +c.dataset.card } });
-        c.classList.remove("selected"); paint(s);
-        if (s.status === "won") showWin(s);
-        else if (s.status === "lost") toast("No guesses left. Try another round!", "info");
-      } catch (err) { c.classList.remove("selected"); toast(err.message, "error"); }
+        const s = await api(flip.dataset.guess, { json: { card: +c.dataset.card, lean: true } });
+        fillBack(c, s.guess.profile); c.classList.add(s.guess.correct ? "win" : "miss");
+        hearts(s.guesses_left);
+        if (s.status === "active") sub.textContent = `${s.guesses_left} guess${s.guesses_left === 1 ? "" : "es"} left. Flip a card to see who's behind it.`;
+        else { finish(s, s.developer); if (s.status === "won") showWin(s); else toast("No guesses left. Try another round!", "info"); }
+      } catch (err) { c.classList.remove("flipped"); c.disabled = false; toast(err.message, "error"); resync(); }
       busy = false;
     });
     api(flip.dataset.state, { method: "GET" }).then((s) => {
