@@ -41,3 +41,7 @@ button.nav.pwa-nav, button.mobile-page-link.pwa-nav { width: 100%; border: 0; ba
 #pwa-install-dialog .pwa-steps { margin: 0 0 8px; }
 #pwa-install-dialog .pwa-already { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border, rgba(255, 255, 255, .1)); }
 #pwa-install-dialog .stack .btn { width: 100%; justify-content: center; }
+/* slim bar across the top while the next page loads: instant feedback that the tap worked */
+.nav-progress { position: fixed; z-index: 300; top: 0; left: 0; height: 3px; width: 0; opacity: 0; pointer-events: none; background: var(--brand, #f7b500); box-shadow: 0 0 8px var(--brand, #f7b500); }
+.nav-progress.on { opacity: 1; width: 88%; transition: width 9s cubic-bezier(.08, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { .nav-progress.on { transition: none; width: 60%; } }
