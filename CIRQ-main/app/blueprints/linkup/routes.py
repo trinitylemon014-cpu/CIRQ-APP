@@ -58,12 +58,35 @@ def index():
         if request.args.get("q"):
             q = q.ilike("title", "%" + request.args["q"].replace("%", "")[:40] + "%")
         events = [e for e in (q.limit(40).execute().data or []) if _visible(e, me)]
-    hosts = sb.by_id("profiles", [e["host_id"] for e in events])
-    schools = sb.by_id("schools", [e.get("school_id") for e in events])
-    for e in events:
-        e["host"], e["school"] = hosts.get(e["host_id"]), schools.get(e.get("school_id"))
-        e["going"] = sb.count("event_rsvps", event_id=e["id"], status="going")
+    # hosts, schools and every event's "going" count are independent lookups: run them together instead of one count after another
+    results = sb.parallel(lambda: sb.by_id("profiles", [e["host_id"] for e in events]),
+                          lambda: sb.by_id("schools", [e.get("school_id") for e in events]),
+                          *[(lambda eid=e["id"]: sb.count("event_rsvps", event_id=eid, status="going")) for e in events])
+    hosts, schools, counts = results[0], results[1], results[2:]
+    for e, n in zip(events, counts):
+        e["host"], e["school"], e["going"] = hosts.get(e["host_id"]), schools.get(e.get("school_id")), n
     return render_template("linkup/index.html", events=events, tab=tab)
+
+
+def _when_note(e):
+    """One friendly line under the event title: 'Starts in 3 days', 'Happening now', 'This event has ended'..."""
+    if e["status"] == "cancelled":
+        return "This event was cancelled"
+    if e["status"] == "completed":
+        return "This event has ended"
+    start, end, now = parse_dt(e["starts_at"]), parse_dt(e.get("ends_at")), utcnow()
+    if not start:
+        return ""
+    if start > now:
+        mins = int((start - now).total_seconds() // 60)
+        if mins < 60:
+            return f"Starts in {max(mins, 1)} min"
+        if mins < 24 * 60:
+            hours = mins // 60
+            return f"Starts in {hours} hour{'s' if hours != 1 else ''}"
+        days = mins // (24 * 60)
+        return "Starts tomorrow" if days == 1 else f"Starts in {days} days"
+    return "Happening now" if (end and now < end) or (not end and (now - start).total_seconds() < 3 * 3600) else "This event has ended"
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -130,6 +153,7 @@ def detail(event_id):
                            rsvp=rsvp, going_count=len(going), interested_count=len(rsvps) - len(going), people=people[:12],
                            more_going=max(0, len(people) + hidden_going - 12), chat_members=chat_members,
                            chat_closes=event_chat.expires_at_for(e),
+                           when_note=_when_note(e),
                            is_host=e["host_id"] == me, share_url=request.url_root.rstrip("/") + url_for("linkup.detail", event_id=event_id))
 
 
