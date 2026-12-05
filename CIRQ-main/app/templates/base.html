@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% if push_enabled and cur and cur.account_status == 'approved' and not bare %}<meta name="cirq-vapid" content="{{ vapid_public_key }}" data-uid="{{ cur.id }}">{% endif %}
   <meta name="theme-color" content="{{ '#0b0b0c' if theme == 'dark' else '#f6f6f1' }}">
   <meta name="color-scheme" content="{{ theme }}">
   <link rel="manifest" href="{{ url_for('pwa.manifest') }}">
@@ -231,7 +232,7 @@
 <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/camera.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/pwa.js') }}" data-sw="{{ url_for('pwa.service_worker') }}" defer></script>
-{% if cur and cur.account_status == 'approved' and not bare %}<script src="{{ url_for('static', filename='js/comments.js') }}" defer></script><script src="{{ url_for('static', filename='js/likers.js') }}" defer></script>{% endif %}
+{% if cur and cur.account_status == 'approved' and not bare %}<script src="{{ url_for('static', filename='js/comments.js') }}" defer></script><script src="{{ url_for('static', filename='js/likers.js') }}" defer></script>{% if push_enabled %}<script src="{{ url_for('static', filename='js/push.js') }}" defer></script>{% endif %}{% endif %}
 {% block scripts %}{% endblock %}
 </body>
 </html>
