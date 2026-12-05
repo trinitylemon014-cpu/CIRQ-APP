@@ -41,14 +41,21 @@ def _unused_credit(uid):
 def index():
     me = g.user["id"]
     paid = current_app.config["PAID_COMPETITIONS_ENABLED"]
-    sets = [s for s in sb.select("trivia_sets", order="published_at") if s["status"] in ("published", "closed")]
-    attempts = {a["set_id"]: a for a in sb.select("trivia_attempts", user_id=me)}
-    for s in sets:
+    # everything the page needs is fetched at the same time (it used to be one question-count lookup per set, one after another)
+    all_sets, attempt_rows, credit_rows, board = sb.parallel(
+        lambda: sb.select("trivia_sets", order="published_at"),
+        lambda: sb.select("trivia_attempts", user_id=me),
+        lambda: sb.select("trivia_entry_credits", user_id=me),
+        lambda: sb.ttl_cache("trivia-board", 45, overall_board))
+    sets = [s for s in all_sets if s["status"] in ("published", "closed")]
+    attempts = {a["set_id"]: a for a in attempt_rows}
+    counts = sb.parallel(*[(lambda sid=s["id"]: sb.count("trivia_questions", set_id=sid)) for s in sets])
+    for s, n in zip(sets, counts):
         s["attempt"] = attempts.get(s["id"])
-        s["q_count"] = sb.count("trivia_questions", set_id=s["id"])
-    credits = len([c for c in sb.select("trivia_entry_credits", user_id=me) if not c.get("used_at")])
+        s["q_count"] = n
+    credits = len([c for c in credit_rows if not c.get("used_at")])
     return render_template("trivia/index.html", sets=sets, paid=paid, credits=credits,
-                           fee=current_app.config["TRIVIA_ENTRY_FEE_UGX"], board=overall_board())
+                           fee=current_app.config["TRIVIA_ENTRY_FEE_UGX"], board=board)
 
 
 def overall_board(limit=10):
