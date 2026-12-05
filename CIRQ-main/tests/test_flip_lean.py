@@ -9,7 +9,7 @@ def lean(c, i):
 def test_wrong_guess_returns_only_the_new_card(table, db):
     c, _ = table
     start(c)
-    wrong = (answer_index(db) + 1) % 12
+    wrong = (answer_index(db) + 1) % len(rnd(db)["deck"])
     r = lean(c, wrong)
     assert r.status_code == 200
     d = r.get_json()
@@ -30,7 +30,7 @@ def test_losing_reveals_where_the_developer_was(table, db):
     c, _ = table
     start(c)
     ans, d = answer_index(db), None
-    for i in [k for k in range(12) if k != ans][:5]:
+    for i in [k for k in range(len(rnd(db)["deck"])) if k != ans][:5]:
         d = lean(c, i).get_json()
     assert d["status"] == "lost" and d["answer_index"] == ans and d["developer"]["name"]
     assert rnd(db)["status"] == "lost"
@@ -39,6 +39,6 @@ def test_losing_reveals_where_the_developer_was(table, db):
 def test_same_card_twice_is_refused(table, db):
     c, _ = table
     start(c)
-    wrong = (answer_index(db) + 1) % 12
+    wrong = (answer_index(db) + 1) % len(rnd(db)["deck"])
     assert lean(c, wrong).status_code == 200
     assert lean(c, wrong).status_code == 409
