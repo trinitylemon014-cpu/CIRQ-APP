@@ -51,6 +51,12 @@ services:
         value: anyone
       - key: INSTANT_APPROVAL        # true = new accounts reach the home page immediately (no admin wait); false = old review flow
         value: true
+      - key: VAPID_PUBLIC_KEY        # device notifications: generate both with `python scripts/generate_vapid_keys.py` (leave empty to turn the feature off)
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT           # e.g. mailto:you@yourdomain.com
+        sync: false
       - key: LIVEKIT_URL             # e.g. wss://your-project.livekit.cloud  (from your LiveKit project; leave empty until you have one)
         sync: false
       - key: LIVEKIT_API_KEY
