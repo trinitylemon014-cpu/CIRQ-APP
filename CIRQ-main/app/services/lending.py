@@ -510,7 +510,11 @@ def decorate(loan, viewer_id, people=None):
 
 def overview(user_id):
     process_user(user_id)
-    mine = sb.select("coin_loans", order="created_at", limit=200, borrower_id=user_id) + sb.select("coin_loans", order="created_at", limit=200, lender_id=user_id)
+    # loans as borrower, loans as lender and the gift list don't depend on each other: fetch them together
+    as_borrower, as_lender, gifts = sb.parallel(lambda: sb.select("coin_loans", order="created_at", limit=200, borrower_id=user_id),
+                                                lambda: sb.select("coin_loans", order="created_at", limit=200, lender_id=user_id),
+                                                lambda: gifts_for(user_id))
+    mine = as_borrower + as_lender
     ids = {x for l in mine for x in (l["lender_id"], l["borrower_id"])}
     people = _profiles(*ids)
     rows = [decorate(l, user_id, people) for l in sorted(mine, key=lambda l: l["created_at"], reverse=True)]
@@ -520,13 +524,13 @@ def overview(user_id):
         "owing": [l for l in rows if l["is_open"] and l["role"] == "borrower"],
         "owed": [l for l in rows if l["is_open"] and l["role"] == "lender"],
         "history": [l for l in rows if l["status"] in CLOSED],
-        "gifts": gifts_for(user_id),
+        "gifts": gifts,
     }
 
 
 def gifts_for(user_id, limit=15):
-    sent = sb.select("coin_gifts", order="created_at", limit=limit, sender_id=user_id)
-    got = sb.select("coin_gifts", order="created_at", limit=limit, recipient_id=user_id)
+    sent, got = sb.parallel(lambda: sb.select("coin_gifts", order="created_at", limit=limit, sender_id=user_id),
+                            lambda: sb.select("coin_gifts", order="created_at", limit=limit, recipient_id=user_id))
     people = _profiles(*{x for g in sent + got for x in (g["sender_id"], g["recipient_id"])})
     rows = [dict(g, direction="out", other=people.get(g["recipient_id"])) for g in sent] + [dict(g, direction="in", other=people.get(g["sender_id"])) for g in got]
     return sorted(rows, key=lambda g: g["created_at"], reverse=True)[:limit]
