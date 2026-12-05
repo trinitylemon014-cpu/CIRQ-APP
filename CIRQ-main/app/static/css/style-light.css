@@ -480,7 +480,11 @@ select.input option { background: var(--surface); color: var(--text)}
 .deck { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 14px 12px; max-width: 1080px; margin-inline: auto; perspective: 1100px; }
 .pcard { --c1: #00d9ff; --c2: #2a5bff; --ink: #fff; position: relative; display: block; width: 100%; aspect-ratio: 5/7.2; padding: 0; border: 0; background: none; cursor: pointer; perspective: 1100px; transition: transform .25s var(--ease), filter .2s; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, .5)); font-family: var(--font); color: #fff; text-align: left; }
 /* the flip happens on an inner layer: a CSS filter on the same element would flatten the 3D transform */
-.pcard .flipper { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .7s var(--ease); }
+.pcard .flipper { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform var(--flip-ms, .5s) cubic-bezier(.3, .7, .2, 1); will-change: transform}
+/* shown on the back for a moment while the server says who is behind the card (it holds no information, so nothing can leak) */
+.pcard .back .wait { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.6rem; font-weight: 900; letter-spacing: .3em; color: var(--c1); animation: cirq-wait .8s ease-in-out infinite}
+@keyframes cirq-wait { 50% { opacity: .3} }
+@media (prefers-reduced-motion: reduce) { .pcard .flipper { transition-duration: .01s} .pcard .back .wait { animation: none} }
 .pcard.flipped .flipper { transform: rotateY(180deg); }
 .pcard:hover:not(.flipped):not([disabled]) { transform: translateY(-6px) scale(1.03); filter: drop-shadow(0 10px 22px var(--c1)); }
 .pcard.flipped { filter: drop-shadow(0 8px 20px var(--c1)); }
