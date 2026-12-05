@@ -3,7 +3,9 @@
    What it does:
      - saves the app's own small static files (stylesheets, main script, icons) and an offline page when the app is installed;
      - opens pages from the network as normal, and shows the offline page if the server can't be reached;
-     - serves stylesheets/scripts network-first (always fresh when online, cached copy when not) and images/icons from cache.
+     - serves stylesheets/scripts network-first (always fresh when online, cached copy when not) and images/icons from cache;
+     - shows device notifications (messages, likes, follows, event updates) when the server pushes one, even if CIRQ is closed,
+       and opens the right page when the person taps it.
 
    What it never does (this is deliberate, it keeps people's accounts private on shared phones):
      - cache a page, an API answer, a chat, a form or anything that belongs to a logged-in person;
@@ -41,6 +43,41 @@ self.addEventListener("message", (event) => {
   if (!event.data) return;
   if (event.data.type === "SKIP_WAITING") self.skipWaiting();              // the person tapped "Update"
   if (event.data.type === "CLEAR_CACHES") event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("cirq-")).map((k) => caches.delete(k)))));
+});
+
+/* ---------- device notifications ---------- */
+const NOTIFICATION_ICON = {{ url_for('static', filename='images/icon-192.png')|tojson }};
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (_) { data = { body: event.data ? event.data.text() : "" }; }
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // Open pages get a message so they can show it inside the app (and refresh badges).
+    windows.forEach((w) => w.postMessage({ type: "PUSH", title: data.title, body: data.body, url: data.url, kind: data.kind, count: data.count }));
+    if (typeof data.count === "number" && self.navigator && self.navigator.setAppBadge) {      // number on the installed app's icon
+      try { await (data.count > 0 ? self.navigator.setAppBadge(data.count) : self.navigator.clearAppBadge()); } catch (_) { /* not supported here */ }
+    }
+    // If the person is looking at CIRQ right now, don't put a pop-up on top of what they're already seeing (the test button is the exception).
+    if (windows.some((w) => w.visibilityState === "visible" && w.focused) && data.kind !== "test") return;
+    const options = { body: data.body || "", icon: data.icon || NOTIFICATION_ICON, badge: NOTIFICATION_ICON, data: { url: data.url || "/notifications" }, timestamp: Date.now() };
+    if (data.tag) { options.tag = data.tag; options.renotify = true; }       // a newer message in the same chat replaces the older pop-up but still alerts
+    await self.registration.showNotification(data.title || "CIRQ", options);
+  })());
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  let target;
+  try { target = new URL((event.notification.data && event.notification.data.url) || "/notifications", self.location.origin); } catch (_) { return; }
+  if (target.origin !== self.location.origin) return;                        // a pop-up can only ever open CIRQ itself
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const w of windows) {                                               // CIRQ is already open somewhere: use that window
+      try { await w.focus(); if ("navigate" in w) await w.navigate(target.href); return; } catch (_) { /* try the next one */ }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(target.href);
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
