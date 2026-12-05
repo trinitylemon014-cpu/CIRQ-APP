@@ -54,3 +54,11 @@ button.nav.pwa-nav, button.mobile-page-link.pwa-nav { width: 100%; border: 0; ba
 .msg.failed { outline: 1px solid rgba(229, 72, 77, .55) }
 .msg-fail { display: flex; align-items: center; gap: .7rem; margin-top: .3rem; font-size: .78rem; color: #e5484d; font-weight: 700 }
 .msg-fail button { background: none; border: 0; padding: .2rem 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer }
+
+/* device notifications card */
+.push-card { position: relative; }
+.push-card .row { align-items: center; gap: 12px; }
+.push-ico { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--card-flat); color: var(--accent); }
+.push-extra { margin-top: 10px; }
+.push-banner { margin: 12px 0; padding-right: 36px; }
+.push-x { position: absolute; top: 6px; right: 8px; border: 0; background: none; color: var(--muted); font-size: 1.4rem; line-height: 1; cursor: pointer; padding: 4px 8px; }
