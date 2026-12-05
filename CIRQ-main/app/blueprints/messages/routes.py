@@ -10,7 +10,7 @@ from app.services import supabase_service as sb, cloudinary_service as cs, socia
 from app.services.cloudinary_service import UploadError
 from app.services import chat_attachments as ca
 from app.services.chat_attachments import AttachmentError
-from app.services import messaging, event_chat
+from app.services import messaging, event_chat, push_service
 from app.services.messaging import dm_key, find_dm, get_or_create_dm   # dm_key re-exported for older imports
 from app.services.moderation_service import check_text
 from app.services.notification_service import notify
@@ -309,9 +309,10 @@ def send(cid):
             raise
         return _attachment_response(existing)
     messaging.after_send(msg, conv, me)
-    for m in members:
-        if m["user_id"] != me:
-            notify(m["user_id"], "message", me, "conversation", cid, body=(conv.get("title") or ""))
+    others = [m["user_id"] for m in members if m["user_id"] != me]
+    for uid in others:
+        notify(uid, "message", me, "conversation", cid, body=(conv.get("title") or ""))
+    push_service.queue_message(conv, g.user, msg, others)       # device pop-up for every message, not once per unread chat
     sb.update("conversation_members", {"last_read_at": iso()}, conversation_id=cid, user_id=me)
     msg = _decorate([msg])[0]
     return jsonify(html=render_template("messages/_bubbles.html", msgs=[msg]), ts=msg["created_at"])
@@ -430,9 +431,10 @@ def send_with_attachments(cid):
         return jsonify(error="The upload failed. Your message wasn't sent; please retry."), 502
 
     messaging.after_send(message, conv, me)
-    for member in members:
-        if member["user_id"] != me:
-            notify(member["user_id"], "message", me, "conversation", cid, body=(conv.get("title") or ""))
+    others = [member["user_id"] for member in members if member["user_id"] != me]
+    for uid in others:
+        notify(uid, "message", me, "conversation", cid, body=(conv.get("title") or ""))
+    push_service.queue_message(conv, g.user, message, others)      # device pop-up ("Sent a photo", ...)
     sb.update("conversation_members", {"last_read_at": iso()}, conversation_id=cid, user_id=me)
     message = _decorate([message])[0]
     return jsonify(html=render_template("messages/_bubbles.html", msgs=[message]), ts=message["created_at"])
