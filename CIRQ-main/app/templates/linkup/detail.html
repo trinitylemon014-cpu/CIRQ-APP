@@ -1,21 +1,33 @@
 {% extends 'base.html' %}{% import 'partials/macros.html' as m with context %}{% block title %}{{ e.title }}{% endblock %}
 {% block content %}
-<div class="card event-card"><div class="event-cover">{% if e.cover_url %}<img src="{{ media_src({'url': e.cover_url, 'public_id': e.cover_public_id, 'media_type': 'image'}, 900) }}" alt="">{% else %}{{ m.icon('calendar','i-lg') }}{% endif %}</div>
-<div class="event-body">
-  {% if e.status != 'scheduled' %}<span class="chip {{ 'red' if e.status == 'cancelled' else 'green' }}">{{ e.status|capitalize }}</span>{% endif %}
-  <h1 style="font-size:1.8rem;margin-top:8px">{{ e.title }}</h1>
-  <p class="row muted">{{ m.icon('clock','i-sm') }} {{ e.starts_at|event_dt }}</p><p class="row muted">{{ m.icon('pin','i-sm') }} {{ e.venue }}</p>
-  <p class="row muted">{{ m.icon('users','i-sm') }} {{ going_count }} going · {{ interested_count }} interested{% if e.capacity %} · capacity {{ e.capacity }}{% endif %}</p>
-  {% if school %}<p class="row muted">{{ m.icon('school','i-sm') }} {{ school.name }}</p>{% endif %}
-  <div class="row"><span class="muted">Hosted by</span><a class="row" href="{{ url_for('profiles.view', username=host.username) }}">{{ m.avatar(host, 30) }}<b>@{{ host.username }}</b>{{ m.verified(host) }}</a></div>
-  {% if e.description %}<p style="margin-top:14px;white-space:pre-wrap">{{ e.description }}</p>{% endif %}
-  <section class="going-box" aria-label="Who's going">
+{% set when = (e.starts_at|event_dt).split(', ') %}
+{% set until = (e.ends_at|event_dt).split(', ') if e.ends_at else [] %}
+<article class="ev-detail">
+  <header class="ev-hero">
+    <div class="ev-hero-pic">{% if e.cover_url %}<img src="{{ media_src({'url': e.cover_url, 'public_id': e.cover_public_id, 'media_type': 'image'}, 400) }}" alt="">{% else %}{{ m.icon('calendar','i-xl') }}{% endif %}</div>
+    {% if e.status != 'scheduled' %}<span class="chip {{ 'red' if e.status == 'cancelled' else 'green' }}">{{ e.status|capitalize }}</span>{% endif %}
+    <h1>{{ e.title }}</h1>
+    {% if when_note %}<div class="ev-note">{{ when_note }}</div>{% endif %}
+    <a class="ev-host" href="{{ url_for('profiles.view', username=host.username) }}">{{ m.avatar(host, 34) }}<span>Hosted by <b>{{ host.display_name }}</b> <small class="muted">@{{ host.username }}</small></span>{{ m.verified(host) }}</a>
+  </header>
+
+  <section class="ev-facts" aria-label="Event details">
+    <div class="ev-fact">{{ m.icon('clock','i-sm') }}<div><small>When</small><b>{{ when[0] }}</b><span class="sub">{% if when|length > 1 %}{% if until|length > 1 and until[0] == when[0] %}{{ when[1]|replace(' EAT', '') }} – {{ until[1] }}{% elif until|length > 1 %}{{ when[1] }} · ends {{ until[0] }}, {{ until[1] }}{% else %}{{ when[1] }}{% endif %}{% endif %}</span></div></div>
+    <div class="ev-fact">{{ m.icon('pin','i-sm') }}<div><small>Where</small><b>{{ e.venue }}</b>{% if school %}<span class="sub">{{ school.name }}</span>{% endif %}</div></div>
+    <div class="ev-fact">{{ m.icon('users','i-sm') }}<div><small>Going</small><b>{{ going_count }} going</b><span class="sub">{{ interested_count }} interested{% if e.capacity %} · {% if going_count >= e.capacity %}full{% else %}{{ e.capacity - going_count }} of {{ e.capacity }} spots left{% endif %}{% endif %}</span></div></div>
+    <div class="ev-fact">{{ m.icon('lock' if e.visibility == 'school' else 'globe','i-sm') }}<div><small>Open to</small><b>{{ 'Students of this school' if e.visibility == 'school' else 'Everyone on CIRQ' }}</b><span class="sub">{{ 'Private to the school' if e.visibility == 'school' else 'Public event' }}</span></div></div>
+  </section>
+
+  {% if e.description %}<section class="ev-section"><h2 class="ev-h">About this event</h2><p class="ev-about">{{ e.description }}</p></section>{% endif %}
+
+  <section class="going-box ev-section" aria-label="Who's going">
     <div class="row between"><b>Who's going</b><a class="link small" href="{{ url_for('linkup.going', event_id=e.id) }}">See everyone ({{ going_count }})</a></div>
     {% if people %}<div class="going-list">{% for a in people %}<a class="going-person" href="{{ url_for('profiles.view', username=a.username) }}" title="@{{ a.username }}">{{ m.avatar(a, 40) }}<span>{{ a.display_name.split(' ')[0] }}</span></a>{% endfor %}{% if more_going %}<a class="going-person going-more" href="{{ url_for('linkup.going', event_id=e.id) }}"><span class="going-plus">+{{ more_going }}</span><span>more</span></a>{% endif %}</div>
     {% else %}<p class="muted small" style="margin:6px 0 0">Nobody has joined yet. Be the first!</p>{% endif %}
   </section>
+
   {% if e.status == 'scheduled' %}
-  <form method="post" action="{{ url_for('linkup.rsvp', event_id=e.id) }}" class="row wrap" style="margin-top:14px">{{ m.csrf() }}
+  <form method="post" action="{{ url_for('linkup.rsvp', event_id=e.id) }}" class="row wrap ev-rsvp" style="margin-top:16px">{{ m.csrf() }}
     <button class="btn grow" name="status" value="going" {{ 'disabled' if rsvp and rsvp.status == 'going' }}>{{ m.icon('check','i-sm') }} {{ "You're going" if rsvp and rsvp.status == 'going' else 'Going' }}</button>
     <button class="btn ghost grow" name="status" value="interested">{{ 'Interested ✓' if rsvp and rsvp.status == 'interested' else 'Interested' }}</button>
     {% if rsvp %}<button class="btn ghost" name="status" value="none">Remove RSVP</button>{% endif %}</form>
@@ -29,5 +41,5 @@
       <form method="post" action="{{ url_for('linkup.host_action', event_id=e.id, action='complete') }}">{{ m.csrf() }}<button class="btn ghost sm">Mark completed</button></form>
       <form method="post" action="{{ url_for('linkup.host_action', event_id=e.id, action='cancel') }}" data-confirm="Cancel this event? Everyone who RSVP'd will be notified.">{{ m.csrf() }}<button class="btn danger sm">Cancel event</button></form>{% endif %}
   </div>
-</div></div>
+</article>
 {% endblock %}
