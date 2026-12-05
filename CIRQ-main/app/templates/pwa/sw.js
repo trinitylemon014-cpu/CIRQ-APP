@@ -52,7 +52,10 @@ self.addEventListener("fetch", (event) => {
   if (req.mode === "navigate") {
     event.respondWith(page(event));
   } else if (url.pathname.startsWith("/static/")) {
-    event.respondWith(/\.(css|js)$/.test(url.pathname) ? networkFirst(req) : staleWhileRevalidate(event, req));
+    // A link with ?v=<file time> never changes its content (a changed file gets a new address), so it is served straight from
+    // the saved copy with no network wait at all. Only un-versioned links still check the network first.
+    event.respondWith(url.searchParams.has("v") ? cacheFirst(req)
+      : /\.(css|js)$/.test(url.pathname) ? networkFirst(req) : staleWhileRevalidate(event, req));
   }
   // everything else (API calls, polling, chat, uploads, auth) is not handled here at all: it behaves exactly as without a service worker
 });
@@ -77,6 +80,15 @@ function withTimeout(promise, ms) {
     const timer = setTimeout(() => reject(new Error("timeout")), ms);
     promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
   });
+}
+
+async function cacheFirst(req) {
+  const cache = await caches.open(STATIC_CACHE);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res && res.ok) cache.put(req, res.clone());
+  return res;
 }
 
 async function networkFirst(req) {
