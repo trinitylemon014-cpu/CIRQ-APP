@@ -1979,6 +1979,7 @@ a.kpi:hover { border-color: rgba(247, 181, 0, .45); box-shadow: none; }
 .msg-menu button.danger { color: var(--danger-ink); }
 
 .convo-row { position: relative; }
+.convo-row + .convo-row { margin-top: 14px; }   /* space between chats (the old .convo + .convo rule never matched: each chat sits inside its own .convo-row) */
 .convo-row .convo { padding-right: 58px; }
 .convo-del { position: absolute; top: 50%; right: 10px; margin: 0; transform: translateY(-50%); }
 .convo-del .icon-btn { width: 36px; height: 36px; color: var(--muted); }
