@@ -18,32 +18,53 @@ MAX_CARDS, MIN_CARDS, MAX_GUESSES = 12, 6, 5
 _rng = secrets.SystemRandom()
 
 
-def _developer_card():
+def _developer_card(settings=None):
     """The game-only developer card, edited by admins and independent of any user account."""
     cfg = current_app.config
-    settings = sb.get("developer_card_settings", id="developer") or {}
+    if settings is None:
+        settings = sb.get("developer_card_settings", id="developer") or {}
     image = {"url": settings.get("image_url"), "public_id": settings.get("image_public_id"), "media_type": "image"}
     return {"developer": True, "name": settings.get("display_name") or cfg["DEVELOPER_DISPLAY_NAME"],
             "username": None, "school": None, "avatar": cs.media_src(image, 400) if image["url"] else "",
             "followers": 0, "tier": "Developer", "tier_index": 99}
 
 
-def _student_card(uid):
-    p = sb.get("profiles", id=uid)
+def _student_card(p, school=None, followers=0):
     if not p:
         return {"developer": False, "name": "Former student", "username": None, "school": None, "avatar": "", "followers": 0, "tier": "Rookie", "tier_index": 0}
     from app.utils import tier_for
-    n = social.follower_count(p["id"])
-    sch = sb.get("schools", id=p["school_id"]) if p.get("school_id") else None
-    t = tier_for(n)
-    return {"developer": False, "name": p["display_name"], "username": p["username"], "school": sch["name"] if sch else None,
-            "avatar": cs.avatar_src(p, 400), "followers": n, "tier": t["name"], "tier_index": t["index"]}
+    t = tier_for(followers)
+    return {"developer": False, "name": p["display_name"], "username": p["username"], "school": school["name"] if school else None,
+            "avatar": cs.avatar_src(p, 400), "followers": followers, "tier": t["name"], "tier_index": t["index"]}
+
+
+def _cards_for(rnd, indexes):
+    """{deck position: card} for the given positions. Profiles, schools, follower counts and the developer settings are fetched
+    together (a few round trips in total) instead of one card at a time, which used to be 3-4 lookups per card."""
+    entries = {i: rnd["deck"][i] for i in set(indexes)}
+    uids = [e["user_id"] for e in entries.values() if not e["developer"]]
+    need_dev = any(e["developer"] for e in entries.values())
+    profiles, dev_settings = sb.parallel(lambda: sb.by_id("profiles", uids) if uids else {},
+                                         lambda: (sb.get("developer_card_settings", id="developer") or {}) if need_dev else None)
+    found = [u for u in uids if u in profiles]
+    school_ids = [profiles[u]["school_id"] for u in found if profiles[u].get("school_id")]
+    results = sb.parallel(lambda: sb.by_id("schools", school_ids) if school_ids else {},
+                          *[(lambda u=u: social.follower_count(u)) for u in found])
+    schools, counts = results[0], dict(zip(found, results[1:]))
+    out = {}
+    for i, e in entries.items():
+        if e["developer"]:
+            out[i] = _developer_card(dev_settings)
+        else:
+            p = profiles.get(e["user_id"])
+            out[i] = _student_card(p, schools.get(p.get("school_id")) if p else None, counts.get(e["user_id"], 0))
+    return out
 
 
 def _build_deck(me_id):
     """Return (deck, answer_index) or None when there aren't enough real students yet. Never invents users."""
-    hidden = social.blocked_between(me_id)
-    rows = db().table("profiles").select("id,is_private,account_status").eq("account_status", "approved").limit(400).execute().data or []
+    hidden, rows = sb.parallel(lambda: social.blocked_between(me_id),
+                               lambda: db().table("profiles").select("id,is_private,account_status").eq("account_status", "approved").limit(400).execute().data or [])
     pool = [r["id"] for r in rows if r["id"] != me_id and r["id"] not in hidden and not r["is_private"]]
     if len(pool) + 1 < MIN_CARDS:
         return None
@@ -58,50 +79,54 @@ def _active_round(uid):
     return rows[0] if rows else None
 
 
-def _card_for(rnd, idx):
-    entry = rnd["deck"][idx]
-    return _developer_card() if entry["developer"] else _student_card(entry["user_id"])
-
-
 def _public_state(rnd, guesses):
+    want = [gu["card_index"] for gu in guesses] + ([rnd["answer_index"]] if rnd["status"] != "active" else [])
+    cards = _cards_for(rnd, want) if want else {}
     out = {"round_id": rnd["id"], "status": rnd["status"], "cards": len(rnd["deck"]), "guesses_used": rnd["guesses_used"],
            "guesses_left": MAX_GUESSES - rnd["guesses_used"],
-           "flipped": [{"card": gu["card_index"], "correct": gu["correct"], "profile": _card_for(rnd, gu["card_index"])} for gu in guesses]}
+           "flipped": [{"card": gu["card_index"], "correct": gu["correct"], "profile": cards[gu["card_index"]]} for gu in guesses]}
     if rnd["status"] != "active":      # the answer is only ever revealed once the round is over
         out["answer_index"] = rnd["answer_index"]
-        out["developer"] = _card_for(rnd, rnd["answer_index"])
+        out["developer"] = cards[rnd["answer_index"]]
     return out
 
 
 @bp.get("/games")
 @login_required
 def hub():
-    top = sb.select("coin_ledger", reason="dev_card", limit=500)
-    wins = {}
-    for r in top:
-        wins[r["user_id"]] = wins.get(r["user_id"], 0) + 1
-    people = sb.by_id("profiles", list(wins))
-    board = sorted(({"user": people[u], "wins": n} for u, n in wins.items() if u in people), key=lambda r: -r["wins"])[:5]
-    return render_template("games/hub.html", board=board)
+    def build():
+        wins = {}
+        for r in sb.select("coin_ledger", "user_id", reason="dev_card", limit=500):
+            wins[r["user_id"]] = wins.get(r["user_id"], 0) + 1
+        people = sb.by_id("profiles", list(wins))
+        return sorted(({"user": people[u], "wins": n} for u, n in wins.items() if u in people), key=lambda r: -r["wins"])[:5]
+    return render_template("games/hub.html", board=sb.ttl_cache("games-hub-board", 60, build))
+
+
+def _flip_board():
+    allwins = {}
+    for r in db().table("game_rounds").select("user_id").eq("status", "won").limit(2000).execute().data or []:
+        allwins[r["user_id"]] = allwins.get(r["user_id"], 0) + 1
+    people = sb.by_id("profiles", list(allwins))
+    return sorted(({"user": people[u], "wins": n} for u, n in allwins.items() if u in people and people[u]["account_status"] == "approved"),
+                  key=lambda r: -r["wins"])[:5]
 
 
 @bp.get("/games/flip")
 @login_required
 def flip():
     me = g.user["id"]
-    rounds = sb.select("game_rounds", user_id=me)
-    finished = [r for r in rounds if r["status"] != "active"]
-    wins = sum(1 for r in finished if r["status"] == "won")
-    # leaderboard = students who found the developer, counted from real finished rounds
-    allwins = {}
-    for r in db().table("game_rounds").select("user_id,status").eq("status", "won").limit(2000).execute().data or []:
-        allwins[r["user_id"]] = allwins.get(r["user_id"], 0) + 1
-    people = sb.by_id("profiles", list(allwins))
-    board = sorted(({"user": people[u], "wins": n} for u, n in allwins.items() if u in people and people[u]["account_status"] == "approved"),
-                   key=lambda r: -r["wins"])[:5]
-    dev = _developer_card()
-    return render_template("games/flip.html", max_guesses=MAX_GUESSES, history=sorted(finished, key=lambda r: r["created_at"], reverse=True)[:6],
-                           wins=wins, rounds=len(finished), dev_coins=current_app.config["DEV_CARD_COINS"], dev_name=dev["name"],
+    # independent lookups run together; only the columns the page shows are read (never the secret deck of every past round)
+    won, lost, recent, board, dev_settings = sb.parallel(
+        lambda: sb.count("game_rounds", user_id=me, status="won"),
+        lambda: sb.count("game_rounds", user_id=me, status="lost"),
+        lambda: sb.select("game_rounds", "status,guesses_used,created_at", order="created_at", limit=40, user_id=me),
+        lambda: sb.ttl_cache("flip-board", 60, _flip_board),
+        lambda: sb.get("developer_card_settings", id="developer") or {})
+    history = [r for r in recent if r["status"] != "active"][:6]
+    dev = _developer_card(dev_settings)
+    return render_template("games/flip.html", max_guesses=MAX_GUESSES, history=history, wins=won, rounds=won + lost,
+                           dev_coins=current_app.config["DEV_CARD_COINS"], dev_name=dev["name"],
                            daily_cap=current_app.config["DEV_CARD_REWARDS_PER_DAY"], board=board)
 
 
@@ -121,13 +146,14 @@ def start():
     me = g.user["id"]
     rnd = _active_round(me)
     if not rnd:
-        if _pending_claim(me):
+        pending, built = sb.parallel(lambda: _pending_claim(me), lambda: _build_deck(me))
+        if pending:
             return jsonify(error="Claim your developer reward before starting another round."), 409
-        built = _build_deck(me)
         if not built:
             return jsonify(error="CIRQ FLIP needs a few more students on CIRQ before it can deal a deck. Check back soon!"), 409
         deck, answer = built
         rnd = sb.insert("game_rounds", {"user_id": me, "answer_index": answer, "deck": deck, "status": "active", "guesses_used": 0})
+        return jsonify(**_public_state(rnd, []))                 # a brand-new round has no guesses to look up
     return jsonify(**_public_state(rnd, sb.select("game_guesses", order="created_at", desc=False, round_id=rnd["id"])))
 
 
@@ -136,7 +162,8 @@ def start():
 @limiter.limit("60 per minute")
 def guess():
     me = g.user["id"]
-    idx = (request.get_json(silent=True) or {}).get("card")
+    body = request.get_json(silent=True) or {}
+    idx, lean = body.get("card"), body.get("lean") is True     # lean: the browser already shows earlier cards, send only the new one
     rnd = _active_round(me)
     if not rnd:
         return jsonify(error="Start a round first."), 409
@@ -144,27 +171,36 @@ def guess():
         return jsonify(error="Pick one of the cards on the table."), 400
     if rnd["guesses_used"] >= MAX_GUESSES:
         return jsonify(error="No guesses left in this round."), 409
-    if sb.get("game_guesses", round_id=rnd["id"], card_index=idx):
-        return jsonify(error="You already flipped that card this round."), 409
     correct = idx == rnd["answer_index"]
-    try:
-        sb.insert("game_guesses", {"round_id": rnd["id"], "user_id": me, "card_index": idx, "correct": correct})
-    except Exception:   # unique(round_id, card_index) also stops a double-click race
-        return jsonify(error="You already flipped that card this round."), 409
     used = rnd["guesses_used"] + 1
     status = "won" if correct else ("lost" if used >= MAX_GUESSES else "active")
     values = {"guesses_used": used, "status": status}
     if status != "active":
         values["ended_at"] = iso()
-    sb.update("game_rounds", values, id=rnd["id"])
+
+    def save():
+        try:       # unique(round_id, card_index) stops a repeated card and a double-click race
+            sb.insert("game_guesses", {"round_id": rnd["id"], "user_id": me, "card_index": idx, "correct": correct})
+        except Exception:
+            return None
+        sb.update("game_rounds", values, id=rnd["id"])
+        return _finish(me, status) if status != "active" else dict(_NO_REWARD)
+
+    # saving the guess and looking up who is behind the card don't depend on each other, so they run at the same time
+    wanted = {idx} | ({rnd["answer_index"]} if status == "lost" else set())
+    reward, cards = sb.parallel(save, lambda: _cards_for(rnd, wanted) if lean else None)
+    if reward is None:
+        return jsonify(error="You already flipped that card this round."), 409
     rnd = {**rnd, **values}
-    reward = {"coins": 0, "claimable": False, "note": None}
-    if status == "won":
-        reward = _prepare_win(me)
-    elif status == "lost":
-        _after_round(me)
-    guesses = sb.select("game_guesses", order="created_at", desc=False, round_id=rnd["id"])
-    return jsonify(**_public_state(rnd, guesses), reward=reward)
+    if not lean:
+        guesses = sb.select("game_guesses", order="created_at", desc=False, round_id=rnd["id"])
+        return jsonify(**_public_state(rnd, guesses), reward=reward)
+    out = {"round_id": rnd["id"], "status": status, "cards": len(rnd["deck"]), "guesses_used": used, "guesses_left": MAX_GUESSES - used,
+           "guess": {"card": idx, "correct": correct, "profile": cards[idx]}, "reward": reward}
+    if status != "active":
+        out["answer_index"] = rnd["answer_index"]
+        out["developer"] = cards[rnd["answer_index"]]
+    return jsonify(**out)
 
 
 @bp.post("/api/games/flip/claim")
@@ -200,17 +236,25 @@ def claim():
     return jsonify(claimed=True, coins=amount, balance=bal)
 
 
-def _prepare_win(me):
-    social.grant_achievement(me, "dev_finder")
-    social.grant_achievement(me, "flip_first_win")
-    _after_round(me)
-    return _reward_preview(me)
+_NO_REWARD = {"coins": 0, "claimable": False, "note": None}
+
+
+def _finish(me, status):
+    """Runs once when a round ends: achievements and the reward preview are looked up together. Returns the reward info."""
+    def achievements():
+        if status == "won":
+            social.grant_achievement(me, "dev_finder")
+            social.grant_achievement(me, "flip_first_win")
+        _after_round(me)
+    _, reward = sb.parallel(achievements, lambda: _reward_preview(me) if status == "won" else dict(_NO_REWARD))
+    return reward
 
 
 def _reward_preview(me):
     cfg = current_app.config
     today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    rewarded_today = len([c for c in sb.select("coin_ledger", user_id=me, reason="dev_card") if c["created_at"] >= iso(today)])
+    rewarded_today = db().table("coin_ledger").select("id", count="exact").eq("user_id", me).eq("reason", "dev_card") \
+        .gte("created_at", iso(today)).limit(1).execute().count or 0
     if rewarded_today >= cfg["DEV_CARD_REWARDS_PER_DAY"]:
         return {"coins": 0, "claimable": False,
                 "note": f"Great find! The daily coin reward ({cfg['DEV_CARD_REWARDS_PER_DAY']} per day) is used up. Come back tomorrow."}
@@ -220,21 +264,25 @@ def _reward_preview(me):
 
 def _pending_claim(me):
     rounds = sb.select("game_rounds", order="ended_at", desc=True, limit=20, user_id=me, status="won")
-    for rnd in rounds:
-        if sb.get("coin_ledger", user_id=me, reason="dev_card", ref=rnd["id"]):
-            continue
-        reward = _reward_preview(me)
-        if reward["claimable"]:
-            guesses = sb.select("game_guesses", order="created_at", desc=False, round_id=rnd["id"])
-            return {**_public_state(rnd, guesses), "reward": reward}
-    return None
+    if not rounds:
+        return None
+    ids = [r["id"] for r in rounds]
+    claimed = {r["ref"] for r in db().table("coin_ledger").select("ref").eq("user_id", me).eq("reason", "dev_card").in_("ref", ids).execute().data or []}
+    rnd = next((r for r in rounds if r["id"] not in claimed), None)      # one lookup for all 20 rounds, not one per round
+    if not rnd:
+        return None
+    reward = _reward_preview(me)
+    if not reward["claimable"]:
+        return None
+    guesses = sb.select("game_guesses", order="created_at", desc=False, round_id=rnd["id"])
+    return {**_public_state(rnd, guesses), "reward": reward}
 
 
 def _after_round(me):
-    finished = [r for r in sb.select("game_rounds", user_id=me) if r["status"] != "active"]
-    if len(finished) >= 5:
+    won, lost = sb.parallel(lambda: sb.count("game_rounds", user_id=me, status="won"), lambda: sb.count("game_rounds", user_id=me, status="lost"))
+    if won + lost >= 5:
         social.grant_achievement(me, "flip_five")
-    if len([r for r in finished if r["status"] == "won"]) >= 3:
+    if won >= 3:
         social.grant_achievement(me, "flip_streak")
 
 
