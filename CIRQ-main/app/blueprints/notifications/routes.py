@@ -37,14 +37,18 @@ def target_url(n):
 @bp.get("/notifications")
 @login_required
 def index():
-    rows = sb.select("notifications", order="created_at", limit=60, user_id=g.user["id"])
-    actors = sb.by_id("profiles", [r.get("actor_id") for r in rows])
+    me = g.user["id"]
+    # three independent lookups at once, then the two profile lookups at once
+    rows, hidden, requests = sb.parallel(lambda: sb.select("notifications", order="created_at", limit=60, user_id=me),
+                                         lambda: social.blocked_between(me),
+                                         lambda: sb.select("follow_requests", order="created_at", target_id=me))
+    # Instagram-style "Follow requests" entry at the top of Activity (only people the viewer hasn't hidden)
+    pending = [r for r in requests if r["requester_id"] not in hidden]
+    actors, preview_map = sb.parallel(lambda: sb.by_id("profiles", [r.get("actor_id") for r in rows]),
+                                      lambda: sb.by_id("profiles", [r["requester_id"] for r in pending[:3]]))
     for r in rows:
         r["actor"] = actors.get(r.get("actor_id"))
-    # Instagram-style "Follow requests" entry at the top of Activity (only people the viewer hasn't hidden)
-    hidden = social.blocked_between(g.user["id"])
-    pending = [r for r in sb.select("follow_requests", order="created_at", target_id=g.user["id"]) if r["requester_id"] not in hidden]
-    preview = list(sb.by_id("profiles", [r["requester_id"] for r in pending[:3]]).values())
+    preview = list(preview_map.values())
     return render_template("notifications/index.html", items=rows, req_count=len(pending), req_preview=preview)
 
 
