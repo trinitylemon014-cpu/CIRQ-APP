@@ -133,11 +133,15 @@ def inbox():
     event_chat.expire_due()                        # event chats whose date has gone disappear from everyone's list
     me = g.user["id"]
     mem = {m["conversation_id"]: m for m in sb.select("conversation_members", user_id=me)}
-    convs = sb.in_("conversations", "id", list(mem))
-    recent = db().table("messages").select("*").in_("conversation_id", list(mem) or ["00000000-0000-0000-0000-000000000000"]) \
-        .eq("moderation_status", "ok").order("created_at", desc=True).limit(400).execute().data or []
+    # the five lookups below don't depend on each other, so they run together (one wait instead of five)
+    convs, recent, gone, hidden, i_blocked_rows = sb.parallel(
+        lambda: sb.in_("conversations", "id", list(mem)),
+        lambda: db().table("messages").select("*").in_("conversation_id", list(mem) or ["00000000-0000-0000-0000-000000000000"])
+        .eq("moderation_status", "ok").order("created_at", desc=True).limit(400).execute().data or [],
+        lambda: messaging.hidden_ids(me),
+        lambda: social.blocked_between(me),
+        lambda: sb.select("blocks", blocker_id=me))
     last, unread = {}, {}
-    gone = messaging.hidden_ids(me)
     cleared = {cid: parse_dt(r.get("cleared_at")) for cid, r in mem.items() if r.get("cleared_at")}     # "Delete chat" for me
     for m in recent:
         if m["id"] in gone:
@@ -154,8 +158,7 @@ def inbox():
             other_id = [x for x in c["dm_key"].split(":") if x != me][0]
             others[c["id"]] = other_id
     people = sb.by_id("profiles", list(others.values()))
-    hidden = social.blocked_between(me)
-    i_blocked = {r["blocked_id"] for r in sb.select("blocks", blocker_id=me)}
+    i_blocked = {r["blocked_id"] for r in i_blocked_rows}
     items = []
     q = (request.args.get("q") or "").strip().lower()
     for c in convs:
