@@ -92,6 +92,47 @@ def parallel(*fns):
     return [first] + results
 
 
+def background(fn):
+    """Start `fn` right now in the shared worker pool and return a Future (or None when that isn't possible).
+    Use it for a lookup the page will need LATER (like the nav badges): it then runs while the view is doing its own work,
+    instead of after it. The task runs with the app context and shares this request's cache. Call .result() when you need it."""
+    if not has_request_context():
+        return None
+    depth = getattr(_tls, "depth", 0)
+    if depth >= 2:
+        return None
+    app, cache = current_app._get_current_object(), request_cache()
+
+    def run():
+        _tls.cache, _tls.depth = cache, depth + 1
+        try:
+            with app.app_context():
+                return fn()
+        finally:
+            _tls.cache, _tls.depth = None, 0
+
+    return _pools[depth].submit(run)
+
+
+_ttl_store = {}
+_ttl_lock = threading.Lock()
+
+
+def ttl_cache(key, seconds, fn):
+    """Keep fn()'s answer in this worker's memory for `seconds`. For data every student sees the same (leaderboards), where
+    being up to a minute old is fine and re-reading thousands of rows on every page view is not. Never used in tests."""
+    if seconds <= 0 or current_app.testing:
+        return fn()
+    now = time.monotonic()
+    hit = _ttl_store.get(key)
+    if hit and now - hit[0] < seconds:
+        return hit[1]
+    value = fn()
+    with _ttl_lock:
+        _ttl_store[key] = (now, value)
+    return value
+
+
 def _filter(q, eq):
     """eq filters; None means IS NULL (PostgREST would otherwise match the text 'None')."""
     for k, v in eq.items():
