@@ -3,7 +3,7 @@ from collections import Counter
 from flask import Blueprint, request, redirect, url_for, flash, g, jsonify, abort, current_app
 from app.decorators import login_required
 from app.extensions import limiter, db
-from app.services import supabase_service as sb, cloudinary_service as cs, social, messaging
+from app.services import supabase_service as sb, cloudinary_service as cs, social, messaging, push_service
 from app.services.cloudinary_service import UploadError
 from app.services.moderation_service import check_text
 from app.services.notification_service import notify
@@ -205,6 +205,7 @@ def reply(story_id):
                                  "story_id": s["id"], "story_reply": True})
     messaging.after_send(msg, conv, me["id"])
     notify(author["id"], "message", me["id"], "conversation", conv["id"], body="replied to your story")
+    push_service.queue_message(conv, me, msg, [author["id"]])
     sb.update("conversation_members", {"last_read_at": iso()}, conversation_id=conv["id"], user_id=me["id"])
     return jsonify(ok=True, conversation=url_for("messages.thread", cid=conv["id"]))
 
