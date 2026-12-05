@@ -33,6 +33,11 @@ class Config:
     CLOUDINARY_API_KEY = os.environ.get("CLOUDINARY_API_KEY", "")
     CLOUDINARY_API_SECRET = os.environ.get("CLOUDINARY_API_SECRET", "")
 
+    # Device notifications (Web Push). Generate the pair with `python scripts/generate_vapid_keys.py`. Leave empty to switch the feature off.
+    VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+    VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+    VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "").strip()      # a mailto: address or your https site; push services use it to contact you
+
     # Mail (password recovery, email verification)
     MAIL_SERVER = os.environ.get("MAIL_SERVER", "")
     MAIL_PORT = _int("MAIL_PORT", 587)
