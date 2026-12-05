@@ -259,6 +259,17 @@ def _reply_target(cid, raw):
 def send(cid):
     conv = _conv_or_404(cid)
     me = g.user["id"]
+    # The browser gives every message its own id before sending. If a slow connection makes it send the same message again, the id
+    # is already saved and we simply confirm the first copy: the same message can never appear twice.
+    message_id, bad = _client_message_id()
+    if bad:
+        return bad
+    if message_id:
+        existing = sb.get("messages", id=message_id)
+        if existing:
+            if existing["sender_id"] != me or existing["conversation_id"] != cid:
+                return jsonify(error="That message request has already been used."), 409
+            return _attachment_response(existing)
     members = sb.select("conversation_members", conversation_id=cid)
     if conv["kind"] == "dm":
         other_id = [m["user_id"] for m in members if m["user_id"] != me]
@@ -279,6 +290,8 @@ def send(cid):
     if err:
         return err
     row = {"conversation_id": cid, "sender_id": me, "body": body or None}
+    if message_id:
+        row["id"] = message_id
     if reply_id:
         row["reply_to_id"] = reply_id
     if file and file.filename:
@@ -287,7 +300,14 @@ def send(cid):
         except UploadError as e:
             return jsonify(error=str(e)), 400
         row.update(media_type=info["media_type"], media_url=info["url"], media_public_id=info["public_id"])
-    msg = sb.insert("messages", row)
+    try:
+        msg = sb.insert("messages", row)
+    except Exception:
+        # Two copies of the same message arrived at the same moment and the other one won: confirm that one instead of failing.
+        existing = sb.get("messages", id=message_id) if message_id else None
+        if not existing or existing["sender_id"] != me or existing["conversation_id"] != cid:
+            raise
+        return _attachment_response(existing)
     messaging.after_send(msg, conv, me)
     for m in members:
         if m["user_id"] != me:
@@ -295,6 +315,17 @@ def send(cid):
     sb.update("conversation_members", {"last_read_at": iso()}, conversation_id=cid, user_id=me)
     msg = _decorate([msg])[0]
     return jsonify(html=render_template("messages/_bubbles.html", msgs=[msg]), ts=msg["created_at"])
+
+
+def _client_message_id():
+    """(id, None) when the browser sent a valid message_id, (None, None) when it sent none (older pages), (None, error response) if invalid."""
+    raw = request.form.get("message_id", "").strip()
+    if not raw:
+        return None, None
+    try:
+        return str(uuid.UUID(raw)), None
+    except ValueError:
+        return None, (jsonify(error="Invalid message request. Please try again."), 400)
 
 
 def _attachment_conversation_allowed(conv, members, uid):
