@@ -118,8 +118,9 @@ def create_app(config_object=None, clients=None):
     from app.blueprints.recs.routes import bp as recs_bp
     from app.blueprints.live.routes import bp as live_bp
     from app.blueprints.pwa.routes import bp as pwa_bp
+    from app.blueprints.push.routes import bp as push_bp
     for b in (pwa_bp, auth_bp, feed_bp, profiles_bp, discover_bp, reels_bp, stories_bp, linkup_bp, messages_bp,
-              notifications_bp, attachments_bp, games_bp, schools_bp, admin_bp, wallet_bp, lending_bp, trivia_bp, recs_bp, live_bp, legal_bp):
+              notifications_bp, push_bp, attachments_bp, games_bp, schools_bp, admin_bp, wallet_bp, lending_bp, trivia_bp, recs_bp, live_bp, legal_bp):
         app.register_blueprint(b)
 
     @app.before_request
@@ -202,6 +203,8 @@ def create_app(config_object=None, clients=None):
                 "avatar_src": cs.avatar_src, "media_src": cs.media_src, "audio_src": cs.audio_src,
                 "school_logo_src": cs.school_logo_src, "is_boosted": is_boosted,
                 "paid_enabled": app.config["PAID_COMPETITIONS_ENABLED"], "tier_for": tier_for,
+                "push_enabled": bool(app.config.get("VAPID_PUBLIC_KEY") and app.config.get("VAPID_PRIVATE_KEY")),
+                "vapid_public_key": app.config.get("VAPID_PUBLIC_KEY", ""),
                 "nav_items": nav_items, "admin_nav_items": admin_nav_items}
 
     app.jinja_env.globals.update(avatar_src=cs.avatar_src, media_src=cs.media_src, audio_src=cs.audio_src,
