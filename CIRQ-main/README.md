@@ -375,3 +375,14 @@ Live streaming is documented in **[LIVE_STREAMING.md](LIVE_STREAMING.md)**: run 
 * Hero and login artwork are cropped from your promo posters (`static/images/hero-students.jpg`, `auth-*.jpg`): make sure you hold the rights, or replace them.
 * Fonts load from Google Fonts; images/videos from Cloudinary.
 * Not a legal document: the Guidelines and Privacy pages are plain-language drafts for you to review.
+
+
+## Device notifications (pop-ups on phones and computers)
+
+CIRQ can show a pop-up for new messages, likes, follows and event updates on a student's phone, computer or installed app, even when CIRQ is closed (Web Push). It stays off until you set it up:
+
+1. Run the new migration in the Supabase SQL editor: `migrations/2026_12_05_push_subscriptions.sql`.
+2. Make your keys once: `python scripts/generate_vapid_keys.py`. Add the three lines it prints (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`) as environment variables on your server and redeploy. Keep the private key secret, and never replace the pair later (every phone would have to turn notifications on again).
+3. Students turn it on in **Settings > Device notifications** (or from the invitation on the Notifications page). **Send me a test** checks it end to end.
+
+Notes: on iPhone and iPad it only works after CIRQ is added to the Home Screen (iOS 16.4 or newer). Nothing is sent to people whose account isn't approved, and a device is forgotten when the phone's browser says it is gone or when the student logs out on it.
