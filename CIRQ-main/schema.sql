@@ -366,6 +366,20 @@ create table if not exists notifications (
 );
 create index if not exists notifications_user_idx on notifications(user_id, created_at desc);
 
+-- Device notifications (Web Push): one row per phone / browser / installed app that agreed to receive pop-ups.
+-- The endpoint is a private capability URL, so this table is only ever read by the server (RLS on, no policies).
+create table if not exists push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  user_agent text,
+  created_at timestamptz not null default now(),
+  last_success_at timestamptz
+);
+create index if not exists push_subscriptions_user_idx on push_subscriptions(user_id);
+
 create table if not exists reports (
   id uuid primary key default gen_random_uuid(),
   reporter_id uuid not null references profiles(id) on delete cascade,
@@ -791,7 +805,7 @@ begin
     'schools','communities','profiles','email_verifications','school_verification_requests','community_members',
     'follows','follow_requests','blocks','posts','post_media','likes','comments','stories',
     'story_views','story_likes','events','event_rsvps',
-    'conversations','conversation_members','messages','notifications','reports','password_reset_requests',
+    'conversations','conversation_members','messages','notifications','push_subscriptions','reports','password_reset_requests',
     'audit_logs','feature_flags','developer_card_settings','boost_ads','game_rounds','game_guesses','achievements','user_achievements',
     'coin_ledger','payer_numbers','payments','trivia_entry_credits','boosts','trivia_sets','trivia_questions',
     'trivia_attempts','trivia_answers'])
