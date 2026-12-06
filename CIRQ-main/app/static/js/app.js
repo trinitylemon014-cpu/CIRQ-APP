@@ -1298,6 +1298,20 @@
       selected.forEach((item) => URL.revokeObjectURL(item.url));
       selected.length = 0; renderPreviews();
     }
+    /* ---------- group info: the member list is fetched again each time the sheet opens, so people who just joined show up at once ---------- */
+    const membersUrl = chat.dataset.membersUrl;
+    if (membersUrl) document.addEventListener("click", async (event) => {
+      if (!event.target.closest('[data-open="group-info-dialog"]')) return;
+      try {
+        const res = await fetch(membersUrl, { credentials: "same-origin", headers: { "X-Requested-With": "fetch" } });
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = $("[data-members-list]"); if (list && data.html) list.innerHTML = data.html;          // server-rendered, escaped rows
+        $$("[data-members-count]").forEach((n) => { n.textContent = data.count; });
+        const preview = $("[data-members-preview]"); if (preview && data.preview) preview.textContent = data.preview;
+      } catch (_) { /* offline: the list from when the page loaded stays */ }
+    });
+
     /* ---------- sending text, WhatsApp style ----------
        The message shows in the chat the moment Send is pressed (with a clock) and the box empties, so there is nothing left to press twice.
        It then leaves in the background. Every message has its own id, so if a slow connection makes it be sent again the server
