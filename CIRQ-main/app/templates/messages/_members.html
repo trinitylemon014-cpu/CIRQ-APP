@@ -1,0 +1,12 @@
+{#- Rows for the Group info sheet. `roster` and `hidden_members` come from messages.routes._group_roster -#}
+{% import 'partials/macros.html' as m with context %}
+{% for r in roster %}{% set p = r.p %}
+<li class="gi-member{{ ' is-me' if r.is_me }}">
+  <a class="gi-row" href="{{ url_for('profiles.view', username=p.username) }}">
+    {{ m.avatar(p, 44) }}
+    <span class="gi-who"><b>{{ p.display_name }}{{ m.verified(p) }}</b><small>@{{ p.username }}</small></span>
+    {% if r.is_host %}<span class="chip gi-tag">Host</span>{% endif %}{% if r.is_me %}<span class="gi-you">You</span>{% endif %}
+  </a>
+</li>
+{% else %}<li class="muted" style="padding:10px 0">No members to show yet.</li>{% endfor %}
+{% if hidden_members %}<li class="gi-private muted">{{ m.icon('lock','i-sm') }} <span>{{ hidden_members }} more {{ 'person' if hidden_members == 1 else 'people' }} with private accounts</span></li>{% endif %}
