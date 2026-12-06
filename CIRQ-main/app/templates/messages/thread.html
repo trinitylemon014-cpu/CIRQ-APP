@@ -1,10 +1,12 @@
 {% extends 'base.html' %}{% import 'partials/macros.html' as m with context %}{% block title %}Chat{% endblock %}
 {% block content %}
 <div class="chat-wrap" data-cid="{{ conv.id }}" data-poll="{{ url_for('messages.poll', cid=conv.id) }}" data-last="{{ last_ts }}" data-now="{{ now }}"
-  data-msg-base="{{ url_for('messages.thread', cid=conv.id) }}/messages" data-edit-minutes="{{ edit_minutes }}" data-unsend-hours="{{ unsend_hours }}">
+  data-msg-base="{{ url_for('messages.thread', cid=conv.id) }}/messages"{% if not other %} data-members-url="{{ url_for('messages.members', cid=conv.id) }}"{% endif %} data-edit-minutes="{{ edit_minutes }}" data-unsend-hours="{{ unsend_hours }}">
   <div class="chat-head"><a class="icon-btn" href="{{ url_for('messages.inbox') }}" aria-label="Back">{{ m.icon('arrow-left') }}</a>
     {% if other %}<a class="row" href="{{ url_for('profiles.view', username=other.username) }}">{{ m.avatar(other, 'lg') }}<div><b>{{ other.display_name }}</b>{{ m.verified(other) }}<br><small class="muted">@{{ other.username }} · <span class="presence-text" data-presence-label data-user-id="{{ other.id }}" hidden></span></small></div></a>
-    {% else %}<span class="av" style="--s:44px">{{ m.icon('users') }}</span><div><b>{{ conv.title or 'Group chat' }}</b><br><small class="muted">{{ members|length }} members</small></div>{% endif %}
+    {% else %}<button type="button" class="chat-title-btn" data-open="group-info-dialog" aria-label="Group info: {{ conv.title or 'Group chat' }}">
+      {% if event and event.cover_url %}<span class="gi-pic" style="--s:44px"><img src="{{ media_src({'url': event.cover_url, 'public_id': event.cover_public_id, 'media_type': 'image'}, 120) }}" alt=""></span>{% else %}<span class="av" style="--s:44px">{{ m.icon('users') }}</span>{% endif %}
+      <span class="chat-title-text"><b>{{ conv.title or 'Group chat' }}</b><small class="muted" data-members-preview>{{ roster_preview }}</small></span></button>{% endif %}
     <div class="row" style="margin-left:auto;gap:4px"><button class="icon-btn" type="button" data-open="disappear-dialog" aria-label="Disappearing messages" title="Disappearing messages">{{ m.icon('clock') }}</button>
     <div class="menu"><button class="icon-btn" type="button" data-menu aria-label="Chat options" aria-haspopup="true">{{ m.icon('more') }}</button>
       <div class="menu-list" role="menu">
@@ -74,6 +76,18 @@
     {% if block_state != 'i_blocked' %}<label class="disappear-opt" style="border:0"><input type="checkbox" name="also_block" value="1" checked><span>Also block @{{ other.username }}</span></label>{% endif %}
     <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">Send report</button><button class="btn ghost" type="button" data-close>Cancel</button></div>
   </form>
+</dialog>{% endif %}
+{% if not other %}<dialog id="group-info-dialog" class="disappear-dialog group-info" aria-labelledby="group-info-title">
+  <div class="row between" style="margin-bottom:6px"><h2 id="group-info-title" style="margin:0">Group info</h2><button class="icon-btn" type="button" data-close aria-label="Close">{{ m.icon('x') }}</button></div>
+  <div class="gi-hero">
+    {% if event and event.cover_url %}<span class="gi-pic" style="--s:84px"><img src="{{ media_src({'url': event.cover_url, 'public_id': event.cover_public_id, 'media_type': 'image'}, 240) }}" alt=""></span>{% else %}<span class="av" style="--s:84px">{{ m.icon('users','i-lg') }}</span>{% endif %}
+    <b class="gi-title">{{ conv.title or 'Group chat' }}</b>
+    <small class="muted">{{ 'Event chat' if event else 'Group' }} · <span data-members-count>{{ member_total }}</span> members</small>
+    {% if event %}<a class="btn sm ghost" href="{{ url_for('linkup.detail', event_id=event.id) }}">{{ m.icon('calendar','i-sm') }} View event</a>{% endif %}
+  </div>
+  {% if conv.expires_at %}<p class="gi-note">{{ m.icon('clock','i-sm') }} <span>This chat closes after {{ conv.expires_at|event_dt }}, and everything in it is deleted.</span></p>{% endif %}
+  <h3 class="gi-h">Members</h3>
+  <ul class="gi-members" data-members-list>{% include 'messages/_members.html' %}</ul>
 </dialog>{% endif %}
 <dialog id="disappear-dialog" class="disappear-dialog" aria-labelledby="disappear-title">
   <div class="row between" style="margin-bottom:8px"><h2 id="disappear-title" style="margin:0">Disappearing messages</h2><button class="icon-btn" type="button" data-close aria-label="Close">{{ m.icon('x') }}</button></div>
