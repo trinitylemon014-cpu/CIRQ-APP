@@ -36,6 +36,7 @@ def _conv_or_404(cid):
     conv = sb.get("conversations", id=cid)
     if not conv or not _membership(cid, g.user["id"]):
         abort(404)
+    g.__dict__.setdefault("_conv_kinds", {})[cid] = conv["kind"]
     if event_chat.is_expired(conv):                # an event chat whose date has gone
         event_chat.close_conversation(conv)
         abort(404)
@@ -72,6 +73,58 @@ def _drop_hidden(rows):
     return [r for r in rows if r["id"] not in gone]
 
 
+NAME_HUES = (8, 40, 85, 140, 178, 208, 242, 276, 312)               # well spaced around the colour wheel; lightness is set in CSS for each theme
+
+
+def _hue_for(user_id):
+    """The same person always gets the same name colour in a group, on every device and every page."""
+    return NAME_HUES[int(str(user_id).replace("-", "")[:8] or "0", 16) % len(NAME_HUES)]
+
+
+def _is_group(cid):
+    kinds = g.__dict__.setdefault("_conv_kinds", {})
+    if cid not in kinds:
+        conv = sb.get("conversations", "kind", id=cid)
+        kinds[cid] = conv["kind"] if conv else "dm"
+    return kinds[cid] != "dm"
+
+
+def _group_roster(conv):
+    """Who is in this group chat, like WhatsApp's group info: the host first, then you, then everyone else A-Z.
+    Returns (roster, event, hidden). It follows the same privacy rules as the event's "Who's going" list: people whose account
+    isn't active or who have a block with you are left out, and a private account is only named for people who follow it
+    (they are counted in `hidden` instead)."""
+    me = g.user
+    rows = sb.select("conversation_members", conversation_id=conv["id"])
+    event = sb.get("events", id=conv["event_id"]) if conv.get("event_id") else None
+    host_id = (event or {}).get("host_id") or conv.get("created_by")
+    people, blocked, following = sb.parallel(lambda: sb.by_id("profiles", [r["user_id"] for r in rows]),
+                                             lambda: social.blocked_between(me["id"]), lambda: set(social.following_ids(me["id"])))
+    staff = me.get("role") in ("admin", "moderator")
+    roster, hidden = [], 0
+    for uid, p in people.items():
+        if p.get("account_status") != "approved" or uid in blocked:
+            continue
+        if p.get("is_private") and not (staff or uid in (me["id"], host_id) or uid in following):
+            hidden += 1
+            continue
+        roster.append({"p": p, "is_host": uid == host_id, "is_me": uid == me["id"]})
+    roster.sort(key=lambda r: (not r["is_host"], not r["is_me"], (r["p"].get("display_name") or "").lower()))
+    return roster, event, hidden
+
+
+def _roster_preview(roster, hidden=0, limit=2):
+    """'You, Amina, Brian and 4 more' for under the chat title."""
+    names = ["You" if r["is_me"] else (r["p"].get("display_name") or r["p"]["username"]).split(" ")[0] for r in roster]
+    names.sort(key=lambda n: n != "You")
+    total = len(names) + hidden
+    if total == 1:
+        return "Just you"
+    shown = names[:limit]
+    rest = total - len(shown)
+    return ", ".join(shown) + (f" and {rest} more" if rest > 0 else "")
+
+
 def _decorate(msgs):
     if msgs:
         _set_ticks(msgs, msgs[0]["conversation_id"])
@@ -85,8 +138,14 @@ def _decorate(msgs):
     reply_ids = [m["reply_to_id"] for m in msgs if m.get("reply_to_id")]
     targets = sb.by_id("messages", reply_ids) if reply_ids else {}
     target_people = sb.by_id("profiles", [t["sender_id"] for t in targets.values()]) if targets else {}
+    group = bool(msgs) and _is_group(msgs[0]["conversation_id"])
+    previous = None
     for m in msgs:
         m["sender"] = senders.get(m["sender_id"])
+        m["group_chat"] = group
+        m["sender_hue"] = _hue_for(m["sender_id"])
+        m["run_start"] = previous != m["sender_id"]           # first message of a run from the same person
+        previous = m["sender_id"]
         m["deleted"] = bool(m.get("deleted_at"))
         m["can_edit"] = messaging.can_edit(m, me)
         m["can_unsend"] = messaging.can_unsend(m, me)
@@ -224,15 +283,30 @@ def thread(cid):
             block_state = "i_blocked"
         elif other and sb.get("blocks", blocker_id=other["id"], blocked_id=me):
             block_state = "blocked_me"
-    else:
-        members = list(sb.by_id("profiles", [m["user_id"] for m in sb.select("conversation_members", conversation_id=cid)]).values())
+    roster, event, hidden_members = [], None, 0
+    if conv["kind"] != "dm":
+        roster, event, hidden_members = _group_roster(conv)
+        members = [r["p"] for r in roster]
     if request.args.get("partial"):
         return render_template("messages/_bubbles.html", msgs=msgs)
     return render_template("messages/thread.html", conv=conv, msgs=msgs, other=other, members=members, more=more, now=now_ts,
+                           roster=roster, event=event, hidden_members=hidden_members, member_total=len(roster) + hidden_members,
+                           roster_preview=_roster_preview(roster, hidden_members) if roster else "",
                            edit_minutes=current_app.config.get("MESSAGE_EDIT_MINUTES", 15), unsend_hours=current_app.config.get("MESSAGE_UNSEND_HOURS", 48),
                            last_ts=msgs[-1]["created_at"] if msgs else "", can_send=can_send, block_state=block_state,
                            disappear_after=mine.get("disappear_after") or 0, disappear_options=messaging.DISAPPEAR_OPTIONS,
                            disappear_label=messaging.DISAPPEAR_LABELS.get(mine.get("disappear_after") or 0, "Off"))
+
+
+@bp.get("/<cid>/members")
+@login_required
+def members(cid):
+    conv = _conv_or_404(cid)
+    if conv["kind"] == "dm":
+        abort(404)
+    roster, event, hidden = _group_roster(conv)
+    return jsonify(count=len(roster) + hidden, preview=_roster_preview(roster, hidden),
+                   html=render_template("messages/_members.html", roster=roster, hidden_members=hidden))
 
 
 def _reply_target(cid, raw):
