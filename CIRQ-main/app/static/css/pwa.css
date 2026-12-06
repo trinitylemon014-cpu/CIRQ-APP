@@ -62,3 +62,27 @@ button.nav.pwa-nav, button.mobile-page-link.pwa-nav { width: 100%; border: 0; ba
 .push-extra { margin-top: 10px; }
 .push-banner { margin: 12px 0; padding-right: 36px; }
 .push-x { position: absolute; top: 6px; right: 8px; border: 0; background: none; color: var(--muted); font-size: 1.4rem; line-height: 1; cursor: pointer; padding: 4px 8px; }
+
+/* group chats: sender names in their own colour, the tappable header and the Group info sheet */
+.msg .sender.group-sender { color: hsl(var(--h) 72% var(--name-l, 68%)); font-weight: 800; }
+:root[data-theme="light"] { --name-l: 36%; }
+.chat-title-btn { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chat-title-text { display: grid; min-width: 0; }
+.chat-title-text b, .chat-title-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gi-pic { flex: none; width: var(--s); height: var(--s); border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--card-flat); }
+.gi-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.group-info { width: min(92vw, 420px); max-height: 86vh; overflow-y: auto; }
+.gi-hero { display: grid; justify-items: center; gap: 6px; text-align: center; padding: 8px 0 12px; }
+.gi-title { font-size: 1.15rem; overflow-wrap: anywhere; }
+.gi-note { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; padding: 10px 12px; border-radius: var(--r-md, 14px); background: var(--card-flat); color: var(--text-2); font-size: .82rem; }
+.gi-note .i { flex: none; margin-top: 2px; }
+.gi-h { margin: 10px 0 4px; font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.gi-members { list-style: none; margin: 0; padding: 0; }
+.gi-row { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-radius: 12px; color: inherit; text-decoration: none; min-width: 0; }
+a.gi-row:hover { background: var(--card-flat); }
+.gi-who { display: grid; min-width: 0; flex: 1; }
+.gi-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gi-who small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gi-you { flex: none; font-size: .78rem; color: var(--muted); font-weight: 700; }
+.gi-tag { flex: none; }
+.gi-private { display: flex; align-items: center; gap: 8px; padding: 10px 4px; font-size: .85rem; }
